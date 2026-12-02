@@ -51,7 +51,7 @@ describe('RotationCoordinator', () => {
     });
 
     it('multi-monitor timer inheritance: spawns timer for non-overridden monitors inheriting global native mode', async () => {
-        const coordinator = new RotationCoordinator(mockContext);
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, true);
 
         // Configure global mode as native, 15 min interval
         (coordinator as any).globalRotationConfig = {
@@ -115,7 +115,7 @@ describe('RotationCoordinator', () => {
     });
 
     it('spawns dedicated timers for all displays when no overrides exist and global mode is native', async () => {
-        const coordinator = new RotationCoordinator(mockContext);
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, true);
 
         (coordinator as any).globalRotationConfig = {
             mode: 'native',
@@ -147,7 +147,7 @@ describe('RotationCoordinator', () => {
     });
 
     it('flushes pending triggers and active timers on stop()', async () => {
-        const coordinator = new RotationCoordinator(mockContext);
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, true);
         (coordinator as any).pendingTriggerMonitors.add(0);
         (coordinator as any).pendingTriggerMonitors.add(1);
 
@@ -158,7 +158,7 @@ describe('RotationCoordinator', () => {
     });
 
     it('debounces rapid-fire setupNativeTimers calls into a single execution', async () => {
-        const coordinator = new RotationCoordinator(mockContext);
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, true);
         const executeSpy = vi.spyOn(coordinator as any, 'executeSetupNativeTimers').mockResolvedValue(undefined);
 
         void coordinator.setupNativeTimers(8000);
@@ -174,7 +174,7 @@ describe('RotationCoordinator', () => {
     });
 
     it('start with force reconnects even if activeSsePort matches', async () => {
-        const coordinator = new RotationCoordinator(mockContext);
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, true);
         vi.spyOn(coordinator, 'fetchRotationSettings').mockResolvedValue(true);
 
         // Pre-set active port as 8000

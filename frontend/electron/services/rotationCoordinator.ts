@@ -67,11 +67,13 @@ export class RotationCoordinator {
     private monitorConfigs: Map<number, MonitorRotationConfig> = new Map();
     private onMenuUpdateCallback?: () => void;
     private dfService: DisplayFusionService;
+    private readonly isSupported: boolean;
 
-    constructor(context: AppContext, onMenuUpdate?: () => void, dfService?: DisplayFusionService) {
+    constructor(context: AppContext, onMenuUpdate?: () => void, dfService?: DisplayFusionService, isSupported?: boolean) {
         this.context = context;
         this.onMenuUpdateCallback = onMenuUpdate;
         this.dfService = dfService || displayFusionService;
+        this.isSupported = isSupported ?? isNativeWallpaperSupported;
     }
 
     public setMenuUpdateCallback(callback: () => void): void {
@@ -293,7 +295,7 @@ export class RotationCoordinator {
         this.pendingMonitorTimeouts.forEach((timeout) => clearTimeout(timeout));
         this.pendingMonitorTimeouts.clear();
 
-        if (!isNativeWallpaperSupported) {
+        if (!this.isSupported) {
             return;
         }
 
@@ -632,7 +634,7 @@ export class RotationCoordinator {
     }
 
     public start(port: number, force = false): void {
-        if (!isNativeWallpaperSupported) {
+        if (!this.isSupported) {
             console.log(`[Rotation Coordinator] Native rotation is not supported on ${process.platform}. Skipping.`);
             return;
         }
