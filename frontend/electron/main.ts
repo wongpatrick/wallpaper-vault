@@ -35,7 +35,7 @@ import {
 import { RotationCoordinator } from './services/rotationCoordinator';
 import { TrayManager } from './services/trayManager';
 import { displayFusionService } from './services/displayFusion';
-import { resolvePublicDir } from './utils/paths';
+import { resolvePublicDir, resolveWindowIconPath } from './utils/paths';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -74,17 +74,42 @@ function createWindow() {
     Menu.setApplicationMenu(null);
 
     const publicDir = resolvePublicDir(__dirname);
+    const windowIconPath = resolveWindowIconPath(publicDir);
+    console.log('[Main] Window icon path:', windowIconPath ?? 'none (using fallback)');
 
     mainWindow = new BrowserWindow({
         width: 1600,
         height: 800,
+        show: false,
         titleBarStyle: 'hidden',
-        icon: path.join(publicDir, 'vault-icon.png'),
+        icon: windowIconPath ?? path.join(publicDir, 'vault-icon.png'),
         webPreferences: {
             preload: path.join(__dirname, 'preload.js'),
             sandbox: false
         },
     });
+
+    const applyWindowIcon = () => {
+        if (windowIconPath && mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.setIcon(windowIconPath);
+            if (process.platform === 'win32') {
+                mainWindow.setAppDetails({
+                    appId: 'com.wallpaper-vault.app',
+                    appIconPath: windowIconPath,
+                    appIconIndex: 0,
+                    relaunchDisplayName: 'Wallpaper Vault',
+                });
+            }
+        }
+    };
+
+    applyWindowIcon();
+    mainWindow.once('ready-to-show', () => {
+        applyWindowIcon();
+        mainWindow?.show();
+    });
+    mainWindow.on('show', applyWindowIcon);
+    mainWindow.on('restore', applyWindowIcon);
 
     mainWindow.webContents.setWindowOpenHandler(({ url }) => {
         if (url.startsWith('http:') || url.startsWith('https:')) {

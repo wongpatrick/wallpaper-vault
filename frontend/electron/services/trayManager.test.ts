@@ -180,23 +180,23 @@ describe('TrayManager', () => {
         }
     });
 
-    it('loads vault-tray.png first and resizes to 16x16 on standard DPI displays', async () => {
+    it('loads vault-icon.png first and resizes to 16x16 on standard DPI displays', async () => {
         const readFileSpy = vi.spyOn(fs.promises, 'readFile');
-        const loadedImage = createMockNativeImage('vault-tray');
+        const loadedImage = createMockNativeImage('vault-icon');
         createFromBufferSpy.mockReturnValueOnce(loadedImage);
 
         const manager = new TrayManager(mockContext, mockCoordinator);
         await manager.create();
 
         expect(readFileSpy).toHaveBeenCalledTimes(1);
-        expect(readFileSpy).toHaveBeenCalledWith(path.join(expectedPublicDir, 'vault-tray.png'));
+        expect(readFileSpy).toHaveBeenCalledWith(path.join(expectedPublicDir, 'vault-icon.png'));
         expect(loadedImage.resize).toHaveBeenCalledWith({
             width: 16,
             height: 16,
             quality: 'best',
         });
         expect(trayConstructorSpy).toHaveBeenCalledWith(
-            expect.objectContaining({ label: 'vault-tray:16x16' })
+            expect.objectContaining({ label: 'vault-icon:16x16' })
         );
         expect(traySetToolTipSpy).toHaveBeenCalledWith('Wallpaper Vault');
     });
@@ -219,21 +219,21 @@ describe('TrayManager', () => {
         );
     });
 
-    it('falls back to vault-icon.png if vault-tray.png cannot be read', async () => {
+    it('falls back to vault-tray.png if vault-icon.png cannot be read', async () => {
         const readFileSpy = vi.spyOn(fs.promises, 'readFile')
             .mockRejectedValueOnce(new Error('ENOENT'))
             .mockResolvedValueOnce(Buffer.from('fake-png'));
 
-        const fallbackImage = createMockNativeImage('vault-icon');
+        const fallbackImage = createMockNativeImage('vault-tray');
         createFromBufferSpy.mockReturnValueOnce(fallbackImage);
 
         const manager = new TrayManager(mockContext, mockCoordinator);
         await manager.create();
 
-        expect(readFileSpy).toHaveBeenNthCalledWith(1, path.join(expectedPublicDir, 'vault-tray.png'));
-        expect(readFileSpy).toHaveBeenNthCalledWith(2, path.join(expectedPublicDir, 'vault-icon.png'));
+        expect(readFileSpy).toHaveBeenNthCalledWith(1, path.join(expectedPublicDir, 'vault-icon.png'));
+        expect(readFileSpy).toHaveBeenNthCalledWith(2, path.join(expectedPublicDir, 'vault-tray.png'));
         expect(trayConstructorSpy).toHaveBeenCalledWith(
-            expect.objectContaining({ label: 'vault-icon:16x16' })
+            expect.objectContaining({ label: 'vault-tray:16x16' })
         );
     });
 
