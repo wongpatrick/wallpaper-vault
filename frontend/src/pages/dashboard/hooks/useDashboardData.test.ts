@@ -59,16 +59,16 @@ describe('useDashboardData', () => {
         });
     });
 
-    it('requests taxonomy clouds with a high limit (1000) and returns > 50 tags', () => {
-        const sixtyTags = Array.from({ length: 60 }, (_, idx) => ({
+    it('requests top-50 taxonomy clouds and returns all 50 pure tags', () => {
+        const fiftyTags = Array.from({ length: 50 }, (_, idx) => ({
             tag: `Tag${idx + 1}`,
             type: 'tag',
-            count: 60 - idx,
+            count: 50 - idx,
         }));
 
         vi.mocked(MultiVaultHooks.useMultiVaultTagCloud).mockImplementation((params) => ({
             ...baseResult,
-            data: params?.scope === 'sets' ? sixtyTags : sixtyTags.slice(0, 55),
+            data: params?.scope === 'sets' ? fiftyTags : fiftyTags.slice(0, 45),
         }));
 
         vi.mocked(MultiVaultHooks.useMultiVaultCharacters).mockImplementation((params) => ({
@@ -95,15 +95,15 @@ describe('useDashboardData', () => {
 
         const { result } = renderHook(() => useDashboardData());
 
-        expect(MultiVaultHooks.useMultiVaultTagCloud).toHaveBeenCalledWith({ limit: 1000, scope: 'sets' });
-        expect(MultiVaultHooks.useMultiVaultTagCloud).toHaveBeenCalledWith({ limit: 1000, scope: 'images' });
-        expect(MultiVaultHooks.useMultiVaultCharacters).toHaveBeenCalledWith({ limit: 1000, scope: 'sets' });
-        expect(MultiVaultHooks.useMultiVaultCharacters).toHaveBeenCalledWith({ limit: 1000, scope: 'images' });
-        expect(MultiVaultHooks.useMultiVaultFranchises).toHaveBeenCalledWith({ limit: 1000, scope: 'sets' });
-        expect(MultiVaultHooks.useMultiVaultFranchises).toHaveBeenCalledWith({ limit: 1000, scope: 'images' });
+        expect(MultiVaultHooks.useMultiVaultTagCloud).toHaveBeenCalledWith({ limit: 50, scope: 'sets' });
+        expect(MultiVaultHooks.useMultiVaultTagCloud).toHaveBeenCalledWith({ limit: 50, scope: 'images' });
+        expect(MultiVaultHooks.useMultiVaultCharacters).toHaveBeenCalledWith({ limit: 50, scope: 'sets' });
+        expect(MultiVaultHooks.useMultiVaultCharacters).toHaveBeenCalledWith({ limit: 50, scope: 'images' });
+        expect(MultiVaultHooks.useMultiVaultFranchises).toHaveBeenCalledWith({ limit: 50, scope: 'sets' });
+        expect(MultiVaultHooks.useMultiVaultFranchises).toHaveBeenCalledWith({ limit: 50, scope: 'images' });
 
-        expect(result.current.setTagsOnly).toHaveLength(60);
-        expect(result.current.imageTagsOnly).toHaveLength(55);
+        expect(result.current.setTagsOnly).toHaveLength(50);
+        expect(result.current.imageTagsOnly).toHaveLength(45);
 
         // Zero-count items in a given scope are excluded so tab counts match actual usage
         expect(result.current.characterSetCloud).toEqual([

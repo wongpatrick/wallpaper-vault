@@ -7,7 +7,7 @@ import { decorateWithVault } from './fetchFromVault';
 import { sortItems } from './multiVaultSort';
 import type { MultiVaultPage, Sortable, VaultEntry, WithMultiVault } from './types';
 
-export const DEFAULT_CLOUD_LIMIT = 1000;
+export const DEFAULT_CLOUD_LIMIT = 50;
 
 /**
  * Merges paginated responses from multiple vaults, sorting items globally and returning a requested page slice.

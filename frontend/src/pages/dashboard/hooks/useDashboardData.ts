@@ -15,7 +15,7 @@ import {
 
 const INSPIRATION_ROTATION_INTERVAL_MS = 20000;
 const LIMIT_RECENT_SETS = 5;
-const LIMIT_TAG_CLOUD = 1000;
+const LIMIT_TAG_CLOUD = 50;
 
 export interface TaxonomyCloudItem {
     tag: string;

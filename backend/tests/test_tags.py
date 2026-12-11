@@ -183,10 +183,10 @@ async def test_tag_cloud_scoped(client: AsyncClient, db_session: AsyncSession):
 
 
 @pytest.mark.asyncio
-async def test_tag_cloud_pure_tags_and_over_50_limit(client: AsyncClient, db_session: AsyncSession):
+async def test_tag_cloud_pure_tags_returns_full_top_50(client: AsyncClient, db_session: AsyncSession):
     """
-    Verify GET /api/tags/cloud returns pure tags without characters/franchises
-    stealing slots from the requested limit, and supports limits > 50 and > 500.
+    Verify GET /api/tags/cloud returns 50 pure tags by default without high-frequency
+    characters or franchises stealing slots from the top-50 limit.
     """
     from app.models.set import Set
     from app.models.image import Image
@@ -233,33 +233,21 @@ async def test_tag_cloud_pure_tags_and_over_50_limit(client: AsyncClient, db_ses
     db_session.add_all(images)
     await db_session.commit()
 
-    # 4. With limit=50, all 50 slots must be pure tags (not 48 tags + 1 character + 1 franchise)
-    res_sets_50 = await client.get("/api/tags/cloud?limit=50&scope=sets")
+    # 4. Default query (limit=50) must return all 50 pure tag slots (not 48 tags + 1 character + 1 franchise)
+    res_sets_50 = await client.get("/api/tags/cloud?scope=sets")
     assert res_sets_50.status_code == 200
     data_sets_50 = res_sets_50.json()
     assert len(data_sets_50) == 50
     assert all(item["type"] == "tag" for item in data_sets_50)
     assert all(item["tag"] not in ("High Freq Character", "High Freq Franchise") for item in data_sets_50)
 
-    res_images_50 = await client.get("/api/tags/cloud?limit=50&scope=images")
+    res_images_50 = await client.get("/api/tags/cloud?scope=images")
     assert res_images_50.status_code == 200
     data_images_50 = res_images_50.json()
     assert len(data_images_50) == 50
     assert all(item["type"] == "tag" for item in data_images_50)
 
-    # 5. Default query (or limit=1000) returns all 60 tags (> 50)
-    res_sets_all = await client.get("/api/tags/cloud?scope=sets")
-    assert res_sets_all.status_code == 200
-    data_sets_all = res_sets_all.json()
-    assert len(data_sets_all) == 60
-    assert all(item["type"] == "tag" for item in data_sets_all)
-
-    # 6. Limits > 500 (e.g. limit=1000) are accepted (not rejected with 422)
-    res_limit_1000 = await client.get("/api/tags/cloud?limit=1000&scope=images")
-    assert res_limit_1000.status_code == 200
-    assert len(res_limit_1000.json()) == 60
-
-    # 7. Backward-compatible include_mixed=true includes character and franchise entries
+    # 5. Backward-compatible include_mixed=true includes character and franchise entries
     res_mixed = await client.get("/api/tags/cloud?limit=50&scope=sets&include_mixed=true")
     assert res_mixed.status_code == 200
     mixed_types = {item["type"] for item in res_mixed.json()}

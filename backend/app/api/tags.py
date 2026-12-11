@@ -24,7 +24,7 @@ class TagCount(BaseModel):
 
 @router.get("/cloud", response_model=List[TagCount])
 async def read_tag_cloud(
-    limit: int = Query(1000, ge=1, le=10000, description="Maximum number of tags to return, sorted by frequency (max 10000)"),
+    limit: int = Query(50, ge=1, le=500, description="Maximum number of tags to return, sorted by frequency"),
     scope: str = Query("sets", pattern="^(sets|images)$", description="Taxonomy scope ('sets' or 'images')"),
     include_mixed: bool = Query(False, description="Include characters and franchises alongside pure tags"),
     db: AsyncSession = Depends(get_db)
