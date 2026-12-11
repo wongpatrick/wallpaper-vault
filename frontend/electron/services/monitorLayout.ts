@@ -15,6 +15,7 @@ export interface OrderedDisplay {
     id: number;
     label: string;
     bounds: Electron.Rectangle;
+    scaleFactor?: number;
 }
 
 let cachedOrderedDisplays: OrderedDisplay[] | null = null;
@@ -74,7 +75,8 @@ async function internalGetOrderedDisplays(forceRefresh = false): Promise<Ordered
         winNum: i + 1,
         id: d.id,
         label: `Monitor ${i + 1} (${d.bounds.width}x${d.bounds.height})`,
-        bounds: d.bounds
+        bounds: d.bounds,
+        scaleFactor: d.scaleFactor
     }));
 
     if (isPowerStateSuspended) {
@@ -163,7 +165,8 @@ async function internalGetOrderedDisplays(forceRefresh = false): Promise<Ordered
                     winNum: mapping.winNum,
                     id: bestElectron.id,
                     label: `Monitor ${mapping.winNum} (${bestElectron.bounds.width}x${bestElectron.bounds.height})`,
-                    bounds: bestElectron.bounds
+                    bounds: bestElectron.bounds,
+                    scaleFactor: bestElectron.scaleFactor
                 });
             }
         }
@@ -176,7 +179,8 @@ async function internalGetOrderedDisplays(forceRefresh = false): Promise<Ordered
                     winNum: ordered.length + 1,
                     id: d.id,
                     label: `Monitor ${ordered.length + 1} (${d.bounds.width}x${d.bounds.height})`,
-                    bounds: d.bounds
+                    bounds: d.bounds,
+                    scaleFactor: d.scaleFactor
                 });
             }
         });

@@ -201,5 +201,72 @@ describe('powerShellDaemon', () => {
             const res2 = await p2;
             expect(extractJsonArray(res2)).toBe('[{"comIndex":0}]');
         });
+
+        it('generates IDesktopWallpaper COM signature with GetPosition after SetPosition and guards SetPosition', () => {
+            const mockProc = new MockChildProcess();
+            const mockSpawn = vi.fn().mockReturnValue(mockProc as any);
+
+            new PowerShellDaemon({
+                autoInit: true,
+                isSupported: true,
+                timeoutMs: 2000,
+                spawn: mockSpawn as any
+            });
+
+            expect(mockProc.stdin.write).toHaveBeenCalledTimes(1);
+            const bootstrapScript = mockProc.stdin.write.mock.calls[0][0] as string;
+            const b64Match = /FromBase64String\("([^"]+)"\)/.exec(bootstrapScript);
+            expect(b64Match).not.toBeNull();
+            const csharp = Buffer.from(b64Match![1], 'base64').toString('utf-8');
+
+            // Verify GetPosition appears immediately after SetPosition in IDesktopWallpaper vtable order
+            expect(csharp).toMatch(/void SetPosition\(int position\);\s+void GetPosition\(out int position\);/);
+
+            // Verify SetMonitorWallpaper checks GetPosition before calling SetPosition
+            expect(csharp).toContain('w.GetPosition(out currentPos);');
+            expect(csharp).toContain('if (currentPos != position)');
+            expect(csharp).toContain('w.SetPosition(position);');
+
+            // Verify COM instance caching and COMException retry/reset
+            expect(csharp).toContain('GetWallpaperInstance()');
+            expect(csharp).toContain('ResetWallpaperInstance()');
+            expect(csharp).toContain('ExecuteWithRetry(');
+        });
+
+        it('rejects in-flight and queued commands if PowerShell process exits unexpectedly and recovers on next run', async () => {
+            const mockProc1 = new MockChildProcess();
+            const mockProc2 = new MockChildProcess();
+            const mockSpawn = vi.fn().mockReturnValueOnce(mockProc1 as any).mockReturnValueOnce(mockProc2 as any);
+
+            const daemon = new PowerShellDaemon({
+                autoInit: true,
+                isSupported: true,
+                timeoutMs: 2000,
+                spawn: mockSpawn as any
+            });
+            mockProc1.stdout.emit('data', Buffer.from('__BOOTSTRAP_DONE__\r\n'));
+            await Promise.resolve();
+
+            const p1 = daemon.run('[WallpaperHelper]::SetMonitorWallpaper(0, "C:\\\\a.jpg", 4)');
+            const p2 = daemon.run('[WallpaperHelper]::GetPaths()');
+            await Promise.resolve();
+
+            mockProc1.emit('exit', 1, null);
+
+            await expect(p1).rejects.toThrow(/PowerShell daemon exited with code 1/);
+            await expect(p2).rejects.toThrow(/PowerShell daemon exited with code 1/);
+
+            // Subsequent run() should spawn a new process and succeed
+            const p3 = daemon.run('[WallpaperHelper]::GetPaths()');
+            await Promise.resolve();
+            mockProc2.stdout.emit('data', Buffer.from('__BOOTSTRAP_DONE__\r\n'));
+            await new Promise((r) => setTimeout(r, 10));
+
+            const cmdWritten = mockProc2.stdin.write.mock.calls[1][0];
+            const nonce = extractNonceFromWrittenCmd(cmdWritten);
+            mockProc2.stdout.emit('data', Buffer.from(`[]\r\n${nonce}\r\n`));
+
+            await expect(p3).resolves.toBe('[]');
+        });
     });
 });
