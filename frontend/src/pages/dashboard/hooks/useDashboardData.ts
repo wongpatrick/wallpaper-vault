@@ -15,7 +15,7 @@ import {
 
 const INSPIRATION_ROTATION_INTERVAL_MS = 20000;
 const LIMIT_RECENT_SETS = 5;
-const LIMIT_TAG_CLOUD = 50;
+const LIMIT_TAG_CLOUD = 1000;
 
 export interface TaxonomyCloudItem {
     tag: string;
@@ -74,50 +74,62 @@ export function useDashboardData() {
 
     // 7. Filter and transform tag clouds into pure tag shapes
     const setTagsOnly: TaxonomyCloudItem[] = useMemo(
-        () => (setTagCloud || []).filter((t) => !t.type || t.type === 'tag'),
+        () => (setTagCloud || []).filter((t) => (!t.type || t.type === 'tag') && (t.count ?? 0) > 0),
         [setTagCloud]
     );
     const imageTagsOnly: TaxonomyCloudItem[] = useMemo(
-        () => (imageTagCloud || []).filter((t) => !t.type || t.type === 'tag'),
+        () => (imageTagCloud || []).filter((t) => (!t.type || t.type === 'tag') && (t.count ?? 0) > 0),
         [imageTagCloud]
     );
 
     // 8. Transform characters data into TagCloudItem shapes
     const characterSetCloud: TaxonomyCloudItem[] = useMemo(() => {
-        return (setCharacters?.items || []).map((c) => ({
-            tag: c.name,
-            count: c.set_count || 0,
-            type: 'character',
-            link: `/sets?character=${encodeURIComponent(c.name)}`
-        }));
+        return (setCharacters?.items || [])
+            .filter((c) => (c.set_count || 0) > 0)
+            .map((c) => ({
+                tag: c.name,
+                count: c.set_count || 0,
+                type: 'character',
+                link: `/sets?character=${encodeURIComponent(c.name)}`
+            }))
+            .sort((a, b) => b.count - a.count);
     }, [setCharacters]);
 
     const characterImageCloud: TaxonomyCloudItem[] = useMemo(() => {
-        return (imageCharacters?.items || []).map((c) => ({
-            tag: c.name,
-            count: c.image_count || 0,
-            type: 'character',
-            link: `/images?character=${encodeURIComponent(c.name)}`
-        }));
+        return (imageCharacters?.items || [])
+            .filter((c) => (c.image_count || 0) > 0)
+            .map((c) => ({
+                tag: c.name,
+                count: c.image_count || 0,
+                type: 'character',
+                link: `/images?character=${encodeURIComponent(c.name)}`
+            }))
+            .sort((a, b) => b.count - a.count);
     }, [imageCharacters]);
 
     // 9. Transform franchises data into TagCloudItem shapes
     const franchiseSetCloud: TaxonomyCloudItem[] = useMemo(() => {
-        return (setFranchises?.items || []).map((f) => ({
-            tag: f.name,
-            count: f.set_count || 0,
-            type: 'franchise',
-            link: `/sets?franchise=${encodeURIComponent(f.name)}`
-        }));
+        return (setFranchises?.items || [])
+            .filter((f) => (f.set_count || 0) > 0)
+            .map((f) => ({
+                tag: f.name,
+                count: f.set_count || 0,
+                type: 'franchise',
+                link: `/sets?franchise=${encodeURIComponent(f.name)}`
+            }))
+            .sort((a, b) => b.count - a.count);
     }, [setFranchises]);
 
     const franchiseImageCloud: TaxonomyCloudItem[] = useMemo(() => {
-        return (imageFranchises?.items || []).map((f) => ({
-            tag: f.name,
-            count: f.image_count || 0,
-            type: 'franchise',
-            link: `/images?franchise=${encodeURIComponent(f.name)}`
-        }));
+        return (imageFranchises?.items || [])
+            .filter((f) => (f.image_count || 0) > 0)
+            .map((f) => ({
+                tag: f.name,
+                count: f.image_count || 0,
+                type: 'franchise',
+                link: `/images?franchise=${encodeURIComponent(f.name)}`
+            }))
+            .sort((a, b) => b.count - a.count);
     }, [imageFranchises]);
 
     return {

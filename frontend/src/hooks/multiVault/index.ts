@@ -100,7 +100,7 @@ export const useMultiVaultDashboard = createMultiVaultQuery<
 
 /** Hook for fetching Tag Cloud items with Multi-Vault support. */
 export const useMultiVaultTagCloud = createMultiVaultQuery<
-    { limit?: number; scope?: string },
+    { limit?: number; scope?: string; include_mixed?: boolean },
     TagCount[],
     TagCount[]
 >({
