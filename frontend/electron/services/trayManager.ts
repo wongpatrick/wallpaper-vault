@@ -34,7 +34,7 @@ export class TrayManager {
 
             console.log('Public Directory:', publicDir);
 
-            const iconNames = ['vault-tray.png', 'vault-icon.png', 'vault-icon.ico'];
+            const iconNames = ['vault-icon.png', 'vault-tray.png', 'vault-icon.ico'];
             let trayIcon: Electron.NativeImage | null = null;
 
             for (const name of iconNames) {
