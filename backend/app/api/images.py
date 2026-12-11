@@ -4,7 +4,8 @@ API endpoints for fetching, updating, and managing images and their duplicates.
 from typing import Any
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
+from app.core.image_transcode import OutputFormat, prepare_wallpaper_response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
@@ -255,8 +256,11 @@ async def read_random_image_file(
     target_monitor: Optional[str] = Query("all"),
     orientation: Optional[str] = Query(None),
     log_rotation: bool = Query(False),
+    target_width: Optional[int] = Query(None, gt=0),
+    target_height: Optional[int] = Query(None, gt=0),
+    output_format: Optional[OutputFormat] = Query(None, alias="format"),
     db: AsyncSession = Depends(get_db)
-) -> FileResponse:
+) -> Response:
     """
     Get a random image file based on filters.
     """
@@ -283,10 +287,12 @@ async def read_random_image_file(
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="Image file not found on disk")
     
-    return FileResponse(
-        str(file_path), 
+    return await prepare_wallpaper_response(
+        file_path,
         filename=db_image.filename,
-        content_disposition_type="inline"
+        target_width=target_width,
+        target_height=target_height,
+        output_format=output_format,
     )
 
 @router.get("/{image_id}", response_model=ImageDetail)
@@ -345,8 +351,11 @@ def _run_reveal_file_process(file_path: Path) -> None:
 async def get_image_file(
     request: Request,
     image_id: int,
+    target_width: Optional[int] = Query(None, gt=0),
+    target_height: Optional[int] = Query(None, gt=0),
+    output_format: Optional[OutputFormat] = Query(None, alias="format"),
     db: AsyncSession = Depends(get_db)
-) -> FileResponse:
+) -> Response:
     res = await db.execute(select(ImageModel.local_path).where(ImageModel.id == image_id))
     local_path = res.scalar_one_or_none()
     if local_path is None:
@@ -356,8 +365,11 @@ async def get_image_file(
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="Image file not found on disk")
     
-    return FileResponse(
-        str(file_path),
+    return await prepare_wallpaper_response(
+        file_path,
+        target_width=target_width,
+        target_height=target_height,
+        output_format=output_format,
         headers={"Cache-Control": "public, max-age=86400"},
     )
 

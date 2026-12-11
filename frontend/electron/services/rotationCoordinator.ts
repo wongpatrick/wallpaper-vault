@@ -19,6 +19,14 @@ import {
     getPowerStateSuspended
 } from './monitorLayout';
 
+function getExtensionForContentType(contentType?: string | string[]): string {
+    const value = (Array.isArray(contentType) ? contentType[0] : contentType || '').toLowerCase();
+    if (value.includes('image/bmp')) return '.bmp';
+    if (value.includes('image/png')) return '.png';
+    if (value.includes('image/webp')) return '.webp';
+    return '.jpg';
+}
+
 export interface MonitorRotationConfig {
     mode: 'displayfusion' | 'native';
     interval: number;
@@ -353,9 +361,9 @@ export class RotationCoordinator {
 
         if (monitorIndex === -1) {
             const displays = await getOrderedDisplays();
-            displays.forEach((display) => {
-                void this.triggerNativeRotation(port, display.index);
-            });
+            for (const display of displays) {
+                await this.triggerNativeRotation(port, display.index);
+            }
             return;
         }
 
@@ -379,9 +387,17 @@ export class RotationCoordinator {
         const display = displays.find(d => d.index === monitorIndex);
         if (display) {
             const { width, height } = display.bounds;
+            const scale = display.scaleFactor ?? 1;
+            const physW = Math.round(width * scale);
+            const physH = Math.round(height * scale);
             const orientation = width > height ? 'landscape' : 'portrait';
             params.append('orientation', orientation);
-            console.log(`[Rotation Coordinator] Auto-detected orientation for Monitor ${monitorIndex + 1}: ${orientation} (${width}x${height})`);
+            if (physW > 0 && physH > 0) {
+                params.append('target_width', String(physW));
+                params.append('target_height', String(physH));
+                params.append('format', 'jpeg');
+            }
+            console.log(`[Rotation Coordinator] Auto-detected orientation for Monitor ${monitorIndex + 1}: ${orientation} (${physW}x${physH})`);
         }
 
         const releasePendingMonitor = () => {
@@ -394,24 +410,28 @@ export class RotationCoordinator {
         };
 
         this.pendingTriggerMonitors.add(monitorIndex);
+        let onTimeoutAbort: (() => void) | null = null;
         const fallbackTimeout = setTimeout(() => {
             if (this.pendingTriggerMonitors.has(monitorIndex)) {
                 console.warn(`[Rotation Coordinator] Monitor ${monitorIndex + 1} rotation timed out after 30s. Clearing pending state.`);
-                releasePendingMonitor();
+                if (onTimeoutAbort) {
+                    onTimeoutAbort();
+                } else {
+                    releasePendingMonitor();
+                }
             }
         }, 30000);
         this.pendingMonitorTimeouts.set(monitorIndex, fallbackTimeout);
 
         const tempDir = app.getPath('temp');
-        const filename = `wallpaper-vault-active-monitor-${monitorIndex}-rot-${Date.now()}.jpg`;
-        const tempPath = path.join(tempDir, filename);
+        const prefix = `wallpaper-vault-active-monitor-${monitorIndex}-`;
+        const timestamp = Date.now();
 
         try {
             const files = await fs.promises.readdir(tempDir);
-            const prefix = `wallpaper-vault-active-monitor-${monitorIndex}-`;
             await Promise.all(
                 files.map(async (file) => {
-                    if (file.startsWith(prefix) && file !== filename) {
+                    if (file.startsWith(prefix)) {
                         try {
                             await fs.promises.unlink(path.join(tempDir, file));
                         } catch {
@@ -432,43 +452,61 @@ export class RotationCoordinator {
         };
 
         const style = config.style || 'fill';
-        const fileStream = fs.createWriteStream(tempPath);
-        fileStream.on('error', (err) => {
-            console.error('[Rotation Coordinator] File write stream error:', err);
-            releasePendingMonitor();
-        });
-
         const url = `http://127.0.0.1:${port}${randomUrl}?${params.toString()}`;
-        const req = http.get(url, (res) => {
-            if (res.statusCode !== HTTP_STATUS_OK) {
-                console.error(`[Rotation Coordinator] Failed to fetch random wallpaper file. HTTP status: ${res.statusCode}`);
-                res.resume();
-                safeCleanupTempFile(fileStream, tempPath);
-                releasePendingMonitor();
-                return;
-            }
 
-            res.pipe(fileStream);
-            res.on('error', (err) => {
-                console.error('[Rotation Coordinator] Response stream error:', err);
-                safeCleanupTempFile(fileStream, tempPath);
-                releasePendingMonitor();
+        await new Promise<void>((resolve) => {
+            let settled = false;
+            const finish = () => {
+                if (!settled) {
+                    settled = true;
+                    releasePendingMonitor();
+                    resolve();
+                }
+            };
+
+            const req = http.get(url, (res) => {
+                if (res.statusCode !== HTTP_STATUS_OK) {
+                    console.error(`[Rotation Coordinator] Failed to fetch random wallpaper file. HTTP status: ${res.statusCode}`);
+                    res.resume();
+                    finish();
+                    return;
+                }
+
+                const ext = getExtensionForContentType(res.headers['content-type']);
+                const tempPath = path.join(tempDir, `${prefix}rot-${timestamp}${ext}`);
+                const fileStream = fs.createWriteStream(tempPath);
+
+                fileStream.on('error', (err) => {
+                    console.error('[Rotation Coordinator] File write stream error:', err);
+                    req.destroy();
+                    finish();
+                });
+
+                res.pipe(fileStream);
+                res.on('error', (err) => {
+                    console.error('[Rotation Coordinator] Response stream error:', err);
+                    safeCleanupTempFile(fileStream, tempPath);
+                    finish();
+                });
+                fileStream.on('finish', () => {
+                    fileStream.close();
+                    void setWallpaperNatively(tempPath, monitorIndex, style)
+                        .catch((err) => {
+                            console.error(`[Rotation Coordinator] Native wallpaper apply failed for Monitor ${monitorIndex + 1}:`, err);
+                        })
+                        .finally(() => {
+                            finish();
+                        });
+                });
             });
-            fileStream.on('finish', () => {
-                fileStream.close();
-                void setWallpaperNatively(tempPath, monitorIndex, style)
-                    .catch((err) => {
-                        console.error(`[Rotation Coordinator] Native wallpaper apply failed for Monitor ${monitorIndex + 1}:`, err);
-                    })
-                    .finally(() => {
-                        releasePendingMonitor();
-                    });
+            onTimeoutAbort = () => {
+                req.destroy();
+                finish();
+            };
+            req.on('error', (err) => {
+                console.error('[Rotation Coordinator] Failed to trigger rotation:', err);
+                finish();
             });
-        });
-        req.on('error', (err) => {
-            console.error('[Rotation Coordinator] Failed to trigger rotation:', err);
-            safeCleanupTempFile(fileStream, tempPath);
-            releasePendingMonitor();
         });
     }
 
@@ -488,7 +526,7 @@ export class RotationCoordinator {
             }
 
             for (const monIdx of plan.nativeMonitors) {
-                void this.triggerNativeRotation(port, monIdx);
+                await this.triggerNativeRotation(port, monIdx);
             }
         });
     }
@@ -569,15 +607,13 @@ export class RotationCoordinator {
 
     private async applyNativeWallpaper(port: number, image: any, monitorIndex: number): Promise<void> {
         const tempDir = app.getPath('temp');
-        const filename = `wallpaper-vault-active-monitor-${monitorIndex === -1 ? 'all' : monitorIndex}-id-${image.id}.jpg`;
-        const tempPath = path.join(tempDir, filename);
+        const prefix = `wallpaper-vault-active-monitor-${monitorIndex === -1 ? 'all' : monitorIndex}-id-`;
 
         try {
             const files = await fs.promises.readdir(tempDir);
-            const prefix = `wallpaper-vault-active-monitor-${monitorIndex === -1 ? 'all' : monitorIndex}-id-`;
             await Promise.all(
                 files.map(async (file) => {
-                    if (file.startsWith(prefix) && !file.endsWith(`-id-${image.id}.jpg`)) {
+                    if (file.startsWith(prefix)) {
                         try {
                             await fs.promises.unlink(path.join(tempDir, file));
                         } catch {
@@ -590,9 +626,18 @@ export class RotationCoordinator {
             console.warn('[Rotation Coordinator] Failed to clean up old temp files:', err);
         }
 
-        const fileUrl = `http://127.0.0.1:${port}/api/images/file/${image.id}`;
-        console.log(`[Rotation Coordinator] Downloading active image for Monitor ${monitorIndex === -1 ? 'Global' : monitorIndex + 1} to ${tempPath}`);
+        const params = new URLSearchParams({ format: 'jpeg' });
+        if (monitorIndex !== -1) {
+            const displays = await getOrderedDisplays();
+            const display = displays.find(d => d.index === monitorIndex);
+            if (display && display.bounds.width > 0 && display.bounds.height > 0) {
+                const scale = display.scaleFactor ?? 1;
+                params.append('target_width', String(Math.round(display.bounds.width * scale)));
+                params.append('target_height', String(Math.round(display.bounds.height * scale)));
+            }
+        }
 
+        const fileUrl = `http://127.0.0.1:${port}/api/images/file/${image.id}?${params.toString()}`;
         const config = monitorIndex === -1 ? this.globalRotationConfig : (this.monitorConfigs.get(monitorIndex) || this.globalRotationConfig);
         const style = config.style || 'fill';
 
@@ -603,17 +648,20 @@ export class RotationCoordinator {
             });
         };
 
-        const fileStream = fs.createWriteStream(tempPath);
-        fileStream.on('error', (err) => {
-            console.error('[Rotation Coordinator] File write stream error:', err);
-        });
         const req = http.get(fileUrl, (res) => {
             if (res.statusCode !== HTTP_STATUS_OK) {
                 console.error(`[Rotation Coordinator] Failed to download active image. HTTP status: ${res.statusCode}`);
                 res.resume();
-                safeCleanupTempFile(fileStream, tempPath);
                 return;
             }
+
+            const ext = getExtensionForContentType(res.headers['content-type']);
+            const tempPath = path.join(tempDir, `${prefix}${image.id}${ext}`);
+            console.log(`[Rotation Coordinator] Downloading active image for Monitor ${monitorIndex === -1 ? 'Global' : monitorIndex + 1} to ${tempPath}`);
+            const fileStream = fs.createWriteStream(tempPath);
+            fileStream.on('error', (err) => {
+                console.error('[Rotation Coordinator] File write stream error:', err);
+            });
 
             res.pipe(fileStream);
             res.on('error', (err) => {
@@ -629,7 +677,6 @@ export class RotationCoordinator {
         });
         req.on('error', (err) => {
             console.error('[Rotation Coordinator] File download error:', err);
-            safeCleanupTempFile(fileStream, tempPath);
         });
     }
 

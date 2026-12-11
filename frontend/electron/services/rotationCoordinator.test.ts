@@ -6,6 +6,17 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
+
+vi.mock('electron', () => ({
+    app: {
+        getPath: vi.fn(() => process.cwd())
+    },
+    Notification: vi.fn(),
+    screen: {
+        getAllDisplays: vi.fn(() => [])
+    }
+}));
+
 import { RotationCoordinator } from './rotationCoordinator';
 import * as monitorLayout from './monitorLayout';
 
@@ -199,5 +210,145 @@ describe('RotationCoordinator', () => {
         expect(getSpy).toHaveBeenCalled();
 
         coordinator.stop();
+    });
+
+    it('triggerNativeRotation passes target dimensions and format=jpeg and writes matching temp extension', async () => {
+        const fs = await import('node:fs');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const http = await import('node:http');
+        const { PassThrough } = await import('node:stream');
+        const { app } = await import('electron');
+        const { psDaemon } = await import('./powerShellDaemon');
+
+        const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wv-rot-test-'));
+        vi.spyOn(app, 'getPath').mockReturnValue(tempDir);
+        vi.spyOn(psDaemon, 'run').mockResolvedValue('false');
+        const setWallpaperSpy = vi.spyOn(monitorLayout, 'setWallpaperNatively').mockResolvedValue(undefined);
+
+        let requestedUrl = '';
+        vi.spyOn(http.default, 'get').mockImplementation(((url: any, cb: any) => {
+            requestedUrl = String(url);
+            const res = new PassThrough() as any;
+            res.statusCode = 200;
+            res.headers = { 'content-type': 'image/bmp' };
+            process.nextTick(() => {
+                cb(res);
+                res.end(Buffer.from('BM-fake-bmp-data'));
+            });
+            const req = new EventEmitter() as any;
+            req.destroy = vi.fn();
+            return req;
+        }) as any);
+
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, true);
+        vi.useRealTimers();
+
+        await coordinator.triggerNativeRotation(8000, 0);
+
+        const parsed = new URL(requestedUrl);
+        expect(parsed.searchParams.get('target_width')).toBe('1920');
+        expect(parsed.searchParams.get('target_height')).toBe('1080');
+        expect(parsed.searchParams.get('format')).toBe('jpeg');
+
+        expect(setWallpaperSpy).toHaveBeenCalledTimes(1);
+        const [appliedPath, appliedMonitor, appliedStyle] = setWallpaperSpy.mock.calls[0];
+        expect(appliedPath.endsWith('.bmp')).toBe(true);
+        expect(appliedMonitor).toBe(0);
+        expect(appliedStyle).toBe('fill');
+        expect((coordinator as any).pendingTriggerMonitors.has(0)).toBe(false);
+
+        coordinator.stop();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    it('triggerNativeRotation(port, -1) serializes per-monitor setWallpaperNatively calls', async () => {
+        const fs = await import('node:fs');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const http = await import('node:http');
+        const { PassThrough } = await import('node:stream');
+        const { app } = await import('electron');
+        const { psDaemon } = await import('./powerShellDaemon');
+
+        const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wv-rot-serial-'));
+        vi.spyOn(app, 'getPath').mockReturnValue(tempDir);
+        vi.spyOn(psDaemon, 'run').mockResolvedValue('false');
+
+        const events: string[] = [];
+        let activeNativeCalls = 0;
+        let maxConcurrentNativeCalls = 0;
+
+        vi.spyOn(monitorLayout, 'setWallpaperNatively').mockImplementation(async (_path, monIdx) => {
+            events.push(`start-${monIdx}`);
+            activeNativeCalls += 1;
+            maxConcurrentNativeCalls = Math.max(maxConcurrentNativeCalls, activeNativeCalls);
+            await new Promise((r) => setTimeout(r, 25));
+            activeNativeCalls -= 1;
+            events.push(`end-${monIdx}`);
+        });
+
+        vi.spyOn(http.default, 'get').mockImplementation(((url: any, cb: any) => {
+            const parsed = new URL(String(url));
+            const mon = parsed.searchParams.get('target_monitor');
+            events.push(`http-${mon}`);
+            const res = new PassThrough() as any;
+            res.statusCode = 200;
+            res.headers = { 'content-type': 'image/jpeg' };
+            process.nextTick(() => {
+                cb(res);
+                res.end(Buffer.from('fake-jpg'));
+            });
+            const req = new EventEmitter() as any;
+            req.destroy = vi.fn();
+            return req;
+        }) as any);
+
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, true);
+        vi.useRealTimers();
+
+        await coordinator.triggerNativeRotation(8000, -1);
+
+        expect(maxConcurrentNativeCalls).toBe(1);
+        expect(events).toEqual([
+            'http-0', 'start-0', 'end-0',
+            'http-1', 'start-1', 'end-1'
+        ]);
+
+        coordinator.stop();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    it('clears pendingTriggerMonitors and timeout on HTTP failure', async () => {
+        const fs = await import('node:fs');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const http = await import('node:http');
+        const { app } = await import('electron');
+        const { psDaemon } = await import('./powerShellDaemon');
+
+        const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wv-rot-err-'));
+        vi.spyOn(app, 'getPath').mockReturnValue(tempDir);
+        vi.spyOn(psDaemon, 'run').mockResolvedValue('false');
+
+        vi.spyOn(http.default, 'get').mockImplementation((() => {
+            const req = new EventEmitter() as any;
+            req.destroy = vi.fn();
+            process.nextTick(() => {
+                req.emit('error', new Error('ECONNREFUSED'));
+            });
+            return req;
+        }) as any);
+
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, true);
+        vi.useRealTimers();
+
+        await coordinator.triggerNativeRotation(8000, 0);
+
+        expect((coordinator as any).pendingTriggerMonitors.size).toBe(0);
+        expect((coordinator as any).pendingMonitorTimeouts.size).toBe(0);
+
+        coordinator.stop();
+        fs.rmSync(tempDir, { recursive: true, force: true });
     });
 });

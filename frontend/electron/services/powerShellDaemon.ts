@@ -76,6 +76,8 @@ export class PowerShellDaemon {
                 }
 
                 const err = new Error(`PowerShell daemon exited with code ${code}, signal ${signal}`);
+                this.process = null;
+                this.initPromise = null;
                 if (this.currentCallback) {
                     const cb = this.currentCallback;
                     this.currentCallback = null;
@@ -162,11 +164,12 @@ export class PowerShellDaemon {
                 '    void SetBackgroundColor(uint color);',
                 '    void GetBackgroundColor(out uint color);',
                 '    void SetPosition(int position);',
+                '    void GetPosition(out int position);',
                 '}',
                 'public class ComDisplayHelper {',
                 '    public static string GetLayout() {',
                 '        try {',
-                '            IDesktopWallpaper w = (IDesktopWallpaper)new DesktopWallpaperClass();',
+                '            IDesktopWallpaper w = WallpaperHelper.GetWallpaperInstance();',
                 '            uint count = 0;',
                 '            w.GetMonitorDevicePathCount(out count);',
                 '            var results = new List<string>();',
@@ -185,13 +188,37 @@ export class PowerShellDaemon {
                 '                } catch {}',
                 '            }',
                 '            return "[" + string.Join(",", results) + "]";',
+                '        } catch (COMException) {',
+                '            WallpaperHelper.ResetWallpaperInstance();',
+                '            return "[]";',
                 '        } catch { return "[]"; }',
                 '    }',
                 '}',
                 'public class WallpaperHelper {',
+                '    private static IDesktopWallpaper _cachedWallpaper;',
+                '    public static IDesktopWallpaper GetWallpaperInstance() {',
+                '        if (_cachedWallpaper == null) {',
+                '            _cachedWallpaper = (IDesktopWallpaper)new DesktopWallpaperClass();',
+                '        }',
+                '        return _cachedWallpaper;',
+                '    }',
+                '    public static void ResetWallpaperInstance() {',
+                '        if (_cachedWallpaper != null) {',
+                '            try { Marshal.ReleaseComObject(_cachedWallpaper); } catch {}',
+                '            _cachedWallpaper = null;',
+                '        }',
+                '    }',
+                '    private static void ExecuteWithRetry(Action<IDesktopWallpaper> action) {',
+                '        try {',
+                '            action(GetWallpaperInstance());',
+                '        } catch (COMException) {',
+                '            ResetWallpaperInstance();',
+                '            action(GetWallpaperInstance());',
+                '        }',
+                '    }',
                 '    public static string GetPaths() {',
                 '        try {',
-                '            IDesktopWallpaper w = (IDesktopWallpaper)new DesktopWallpaperClass();',
+                '            IDesktopWallpaper w = GetWallpaperInstance();',
                 '            uint count = 0;',
                 '            w.GetMonitorDevicePathCount(out count);',
                 '            var results = new List<string>();',
@@ -205,22 +232,30 @@ export class PowerShellDaemon {
                 '                } catch {}',
                 '            }',
                 '            return "[" + string.Join(",", results) + "]";',
+                '        } catch (COMException) {',
+                '            ResetWallpaperInstance();',
+                '            return "[]";',
                 '        } catch { return "[]"; }',
                 '    }',
                 '    public static void SetMonitorWallpaper(int monitorIndex, string path, int position) {',
-                '        IDesktopWallpaper w = (IDesktopWallpaper)new DesktopWallpaperClass();',
-                '        w.SetPosition(position);',
-                '        if (monitorIndex == -1) {',
-                '            w.SetWallpaper(null, path);',
-                '        } else {',
-                '            uint count = 0;',
-                '            w.GetMonitorDevicePathCount(out count);',
-                '            if ((uint)monitorIndex < count) {',
-                '                string id;',
-                '                w.GetMonitorDevicePathAt((uint)monitorIndex, out id);',
-                '                w.SetWallpaper(id, path);',
+                '        ExecuteWithRetry(w => {',
+                '            int currentPos;',
+                '            w.GetPosition(out currentPos);',
+                '            if (currentPos != position) {',
+                '                w.SetPosition(position);',
                 '            }',
-                '        }',
+                '            if (monitorIndex == -1) {',
+                '                w.SetWallpaper(null, path);',
+                '            } else {',
+                '                uint count = 0;',
+                '                w.GetMonitorDevicePathCount(out count);',
+                '                if ((uint)monitorIndex < count) {',
+                '                    string id;',
+                '                    w.GetMonitorDevicePathAt((uint)monitorIndex, out id);',
+                '                    w.SetWallpaper(id, path);',
+                '                }',
+                '            }',
+                '        });',
                 '    }',
                 '}',
                 'public class FullscreenHelper {',
@@ -389,6 +424,11 @@ export class PowerShellDaemon {
     public async run(cmd: string): Promise<string> {
         if (!this.supported) {
             throw new Error(`Native wallpaper control is not supported on ${process.platform}`);
+        }
+        if (!this.isReady && !this.initPromise) {
+            this.initPromise = this.init().catch((err) => {
+                void logBothToCombined(`[PS Daemon] Re-init spawn failed: ${err.message}`);
+            });
         }
         if (this.initPromise) {
             await this.initPromise;
