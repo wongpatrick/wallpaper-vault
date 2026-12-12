@@ -181,3 +181,76 @@ async def test_tag_cloud_scoped(client: AsyncClient, db_session: AsyncSession):
     assert images_tags["Image Only Tag"] == 1
     assert "Set Only Tag" not in images_tags
 
+
+@pytest.mark.asyncio
+async def test_tag_cloud_pure_tags_returns_full_top_50(client: AsyncClient, db_session: AsyncSession):
+    """
+    Verify GET /api/tags/cloud returns 50 pure tags by default without high-frequency
+    characters or franchises stealing slots from the top-50 limit.
+    """
+    from app.models.set import Set
+    from app.models.image import Image
+
+    # 1. Create a high-frequency franchise and character that would outrank tags if mixed
+    fran = Franchise(name="High Freq Franchise")
+    db_session.add(fran)
+    await db_session.flush()
+
+    char = Character(name="High Freq Character", franchise_id=fran.id)
+    db_session.add(char)
+    await db_session.flush()
+
+    # 2. Create 60 distinct tags
+    tags = []
+    for idx in range(60):
+        tag = await get_or_create_tag(db_session, f"CloudTag{idx:03d}")
+        tags.append(tag)
+    await db_session.flush()
+
+    # 3. Create 5 sets and 5 images where the character/franchise appears on ALL of them (count=5),
+    # while each of the 60 tags appears on 1 set and 1 image (count=1).
+    sets = []
+    for s_idx in range(5):
+        s = Set(title=f"Bulk Cloud Set {s_idx}", local_path=f"/tmp/bulk_cloud_set_{s_idx}")
+        s.characters.append(char)
+        if s_idx == 0:
+            s.tags.extend(tags)
+        sets.append(s)
+    db_session.add_all(sets)
+    await db_session.flush()
+
+    images = []
+    for i_idx in range(5):
+        img = Image(
+            filename=f"bulk_cloud_img_{i_idx}.jpg",
+            local_path=f"/tmp/bulk_cloud_img_{i_idx}.jpg",
+            set_id=sets[i_idx].id,
+        )
+        img.characters.append(char)
+        if i_idx == 0:
+            img.tags.extend(tags)
+        images.append(img)
+    db_session.add_all(images)
+    await db_session.commit()
+
+    # 4. Default query (limit=50) must return all 50 pure tag slots (not 48 tags + 1 character + 1 franchise)
+    res_sets_50 = await client.get("/api/tags/cloud?scope=sets")
+    assert res_sets_50.status_code == 200
+    data_sets_50 = res_sets_50.json()
+    assert len(data_sets_50) == 50
+    assert all(item["type"] == "tag" for item in data_sets_50)
+    assert all(item["tag"] not in ("High Freq Character", "High Freq Franchise") for item in data_sets_50)
+
+    res_images_50 = await client.get("/api/tags/cloud?scope=images")
+    assert res_images_50.status_code == 200
+    data_images_50 = res_images_50.json()
+    assert len(data_images_50) == 50
+    assert all(item["type"] == "tag" for item in data_images_50)
+
+    # 5. Backward-compatible include_mixed=true includes character and franchise entries
+    res_mixed = await client.get("/api/tags/cloud?limit=50&scope=sets&include_mixed=true")
+    assert res_mixed.status_code == 200
+    mixed_types = {item["type"] for item in res_mixed.json()}
+    assert {"tag", "character", "franchise"}.issubset(mixed_types)
+
+

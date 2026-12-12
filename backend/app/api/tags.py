@@ -26,6 +26,7 @@ class TagCount(BaseModel):
 async def read_tag_cloud(
     limit: int = Query(50, ge=1, le=500, description="Maximum number of tags to return, sorted by frequency"),
     scope: str = Query("sets", pattern="^(sets|images)$", description="Taxonomy scope ('sets' or 'images')"),
+    include_mixed: bool = Query(False, description="Include characters and franchises alongside pure tags"),
     db: AsyncSession = Depends(get_db)
 ) -> List[TagCount]:
     """
@@ -35,7 +36,12 @@ async def read_tag_cloud(
     the top N tags sorted by frequency (highest first). Designed to power
     the tag word clouds on the Dashboard.
     """
-    tag_counts = await crud_tag.get_tag_cloud(db, limit=limit, scope=scope)
+    tag_counts = await crud_tag.get_tag_cloud(
+        db,
+        limit=limit,
+        scope=scope,
+        include_mixed=include_mixed,
+    )
     return [TagCount(**tc) for tc in tag_counts]
 
 

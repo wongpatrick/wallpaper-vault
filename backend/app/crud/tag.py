@@ -37,105 +37,113 @@ async def get_unique_tags(
 
 async def get_tag_cloud(
     db: AsyncSession,
-    limit: int = 50,
-    scope: str = "sets"
+    limit: Optional[int] = 50,
+    scope: str = "sets",
+    include_mixed: bool = False,
 ) -> List[dict]:
-    """Returns the top N tags, characters, and franchises by frequency across sets or images."""
+    """Returns the top N tags (and optionally characters and franchises) by frequency across sets or images."""
     from app.models.associations import (
         set_tags, set_characters,
         image_tags, image_characters
     )
-    
+
     if scope == "images":
-        # Query Tags
+        count_col = func.count(image_tags.c.image_id)
         tag_stmt = (
             select(
                 Tag.name,
-                func.count(image_tags.c.image_id).label("count")
+                count_col.label("count")
             )
             .join(image_tags, Tag.id == image_tags.c.tag_id)
             .group_by(Tag.id)
-            .order_by(func.count(image_tags.c.image_id).desc())
-            .limit(limit)
-        )
-        
-        # Query Characters
-        char_stmt = (
-            select(
-                Character.name,
-                func.count(image_characters.c.image_id).label("count")
-            )
-            .join(image_characters, Character.id == image_characters.c.character_id)
-            .group_by(Character.id)
-            .order_by(func.count(image_characters.c.image_id).desc())
-            .limit(limit)
-        )
-        
-        # Query Franchises
-        franchise_stmt = (
-            select(
-                Franchise.name,
-                func.count(image_characters.c.image_id.distinct()).label("count")
-            )
-            .join(Character, Franchise.id == Character.franchise_id)
-            .join(image_characters, Character.id == image_characters.c.character_id)
-            .group_by(Franchise.id)
-            .order_by(func.count(image_characters.c.image_id.distinct()).desc())
-            .limit(limit)
+            .order_by(count_col.desc(), Tag.name.asc())
         )
     else:
-        # Query Tags
+        count_col = func.count(set_tags.c.set_id)
         tag_stmt = (
             select(
                 Tag.name,
-                func.count(set_tags.c.set_id).label("count")
+                count_col.label("count")
             )
             .join(set_tags, Tag.id == set_tags.c.tag_id)
             .group_by(Tag.id)
-            .order_by(func.count(set_tags.c.set_id).desc())
-            .limit(limit)
+            .order_by(count_col.desc(), Tag.name.asc())
         )
-        
-        # Query Characters
+
+    if limit is not None:
+        tag_stmt = tag_stmt.limit(limit)
+
+    tag_res = await db.execute(tag_stmt)
+    items = [
+        {"tag": row.name, "type": "tag", "count": row.count}
+        for row in tag_res.all()
+    ]
+
+    if not include_mixed:
+        return items
+
+    if scope == "images":
+        char_count_col = func.count(image_characters.c.image_id)
         char_stmt = (
             select(
                 Character.name,
-                func.count(set_characters.c.set_id).label("count")
+                char_count_col.label("count")
             )
-            .join(set_characters, Character.id == set_characters.c.character_id)
+            .join(image_characters, Character.id == image_characters.c.character_id)
             .group_by(Character.id)
-            .order_by(func.count(set_characters.c.set_id).desc())
-            .limit(limit)
+            .order_by(char_count_col.desc(), Character.name.asc())
         )
-        
-        # Query Franchises
+
+        fran_count_col = func.count(image_characters.c.image_id.distinct())
         franchise_stmt = (
             select(
                 Franchise.name,
-                func.count(set_characters.c.set_id.distinct()).label("count")
+                fran_count_col.label("count")
+            )
+            .join(Character, Franchise.id == Character.franchise_id)
+            .join(image_characters, Character.id == image_characters.c.character_id)
+            .group_by(Franchise.id)
+            .order_by(fran_count_col.desc(), Franchise.name.asc())
+        )
+    else:
+        char_count_col = func.count(set_characters.c.set_id)
+        char_stmt = (
+            select(
+                Character.name,
+                char_count_col.label("count")
+            )
+            .join(set_characters, Character.id == set_characters.c.character_id)
+            .group_by(Character.id)
+            .order_by(char_count_col.desc(), Character.name.asc())
+        )
+
+        fran_count_col = func.count(set_characters.c.set_id.distinct())
+        franchise_stmt = (
+            select(
+                Franchise.name,
+                fran_count_col.label("count")
             )
             .join(Character, Franchise.id == Character.franchise_id)
             .join(set_characters, Character.id == set_characters.c.character_id)
             .group_by(Franchise.id)
-            .order_by(func.count(set_characters.c.set_id.distinct()).desc())
-            .limit(limit)
+            .order_by(fran_count_col.desc(), Franchise.name.asc())
         )
 
-    tag_res = await db.execute(tag_stmt)
+    if limit is not None:
+        char_stmt = char_stmt.limit(limit)
+        franchise_stmt = franchise_stmt.limit(limit)
+
     char_res = await db.execute(char_stmt)
     fran_res = await db.execute(franchise_stmt)
-    
-    items = []
-    for row in tag_res.all():
-        items.append({"tag": row.name, "type": "tag", "count": row.count})
+
     for row in char_res.all():
         items.append({"tag": row.name, "type": "character", "count": row.count})
     for row in fran_res.all():
         items.append({"tag": row.name, "type": "franchise", "count": row.count})
-        
+
     # Sort all combined items by count descending, then take top N
     items.sort(key=lambda x: (-x["count"], x["tag"]))
-    return items[:limit]
+    return items[:limit] if limit is not None else items
 
 async def get_or_create_tag(db: AsyncSession, name: str) -> Tag:
     """

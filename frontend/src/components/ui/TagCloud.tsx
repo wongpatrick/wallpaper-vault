@@ -12,12 +12,14 @@ export interface TagCloudItem {
     tag: string;
     type?: string;
     count: number;
+    link?: string;
 }
 
 interface PlacedWord {
     tag: string;
     type?: string;
     count: number;
+    link?: string;
     x: number;
     y: number;
     fontSize: number;
@@ -41,6 +43,7 @@ const FALLBACK_WIDTH = 600;
 const BOUNDS_MARGIN = 2;
 const COLLISION_GAP = 3;
 const WORD_TEXT_OFFSET = 2;
+const MAX_CONSECUTIVE_PLACEMENT_MISSES = 20;
 
 // Spiral algorithm constants
 const SPIRAL_HALF = 0.5;
@@ -109,14 +112,18 @@ function spiralPlace(
 ): { x: number; y: number } | null {
     const cx = w / 2;
     const cy = h / 2;
-    const maxR = Math.min(w, h) * SPIRAL_HALF;
-    const maxIterations = SPIRAL_TURNS * Math.PI * 2 / SPIRAL_STEP;
+    const maxRx = w * SPIRAL_HALF;
+    const maxRy = h * SPIRAL_HALF;
+    const totalAngle = SPIRAL_TURNS * Math.PI * 2;
+    const maxIterations = totalAngle / SPIRAL_STEP;
 
     for (let i = 0; i < maxIterations; i++) {
         const angle = i * SPIRAL_STEP;
-        const r = (maxR / (SPIRAL_TURNS * Math.PI * 2)) * angle;
-        const x = cx + r * Math.cos(angle) - wordW / 2;
-        const y = cy + r * Math.sin(angle) - wordH / 2;
+        const progress = angle / totalAngle;
+        const rx = maxRx * progress;
+        const ry = maxRy * progress;
+        const x = cx + rx * Math.cos(angle) - wordW / 2;
+        const y = cy + ry * Math.sin(angle) - wordH / 2;
 
         // Bounds check with margin
         if (
@@ -160,6 +167,7 @@ function buildLayout(
     const countRange = maxCount - minCount || 1;
 
     const result: PlacedWord[] = [];
+    let consecutiveMisses = 0;
 
     for (const item of tags) {
         const t = countRange > 0 ? (item.count - minCount) / countRange : 1;
@@ -169,10 +177,12 @@ function buildLayout(
 
         const pos = spiralPlace(result, w, h, wordW, wordH);
         if (pos) {
+            consecutiveMisses = 0;
             result.push({
                 tag: item.tag,
                 type: item.type,
                 count: item.count,
+                link: item.link,
                 x: pos.x,
                 y: pos.y,
                 fontSize,
@@ -180,6 +190,11 @@ function buildLayout(
                 width: wordW,
                 height: wordH,
             });
+        } else {
+            consecutiveMisses += 1;
+            if (consecutiveMisses >= MAX_CONSECUTIVE_PLACEMENT_MISSES) {
+                break;
+            }
         }
     }
 
@@ -231,7 +246,9 @@ export default function TagCloud({ tags, height = DEFAULT_HEIGHT, emptyMessage =
     }, [scheduleLayout]);
 
     const handleTagClick = useCallback((word: PlacedWord) => {
-        if (word.type === 'character') {
+        if (word.link) {
+            navigate(word.link);
+        } else if (word.type === 'character') {
             navigate(`/images?character=${encodeURIComponent(word.tag)}`);
         } else if (word.type === 'franchise') {
             navigate(`/images?franchise=${encodeURIComponent(word.tag)}`);
