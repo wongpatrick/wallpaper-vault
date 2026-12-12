@@ -47,6 +47,21 @@ export interface GlobalRotationConfig {
     paused: boolean;
 }
 
+export interface ActiveRotationRuleInfo {
+    id: number;
+    name: string;
+    source: 'entire_library' | 'playlist';
+    playlist_id?: number | string | null;
+    style?: GlobalRotationConfig['style'] | null;
+}
+
+const SCHEDULE_CHECK_INTERVAL_MS = 60_000;
+const SCHEDULE_BOUNDARY_BUFFER_MS = 250;
+
+type FetchActiveRuleResult =
+    | { ok: true; rule: ActiveRotationRuleInfo | null }
+    | { ok: false };
+
 export class RotationCoordinator {
     private context: AppContext;
     private activeSsePort: number | null = null;
@@ -61,6 +76,22 @@ export class RotationCoordinator {
     private pendingMonitorTimeouts: Map<number, NodeJS.Timeout> = new Map();
     private activeFetchSettingsPromise: Promise<boolean> | null = null;
     private setupTimersDebounceTimeout: NodeJS.Timeout | null = null;
+    private scheduleAlignTimeout: NodeJS.Timeout | null = null;
+    private scheduleCheckInterval: NodeJS.Timeout | null = null;
+
+    private baseGlobalConfig: GlobalRotationConfig = {
+        mode: 'displayfusion',
+        interval: 15,
+        source: 'entire_library',
+        playlistId: '',
+        favoriteProbability: 0.4,
+        style: 'fill',
+        paused: false
+    };
+    private baseMonitorConfigs: Map<number, MonitorRotationConfig> = new Map();
+    private hasLoadedBaseSettings = false;
+    private activeRule: ActiveRotationRuleInfo | null = null;
+    private lastActiveRuleId: number | null = null;
 
     private globalRotationConfig: GlobalRotationConfig = {
         mode: 'displayfusion',
@@ -94,6 +125,14 @@ export class RotationCoordinator {
 
     public getGlobalConfig(): GlobalRotationConfig {
         return this.globalRotationConfig;
+    }
+
+    public getBaseGlobalConfig(): GlobalRotationConfig {
+        return this.baseGlobalConfig;
+    }
+
+    public getActiveRuleName(): string | null {
+        return this.activeRule ? this.activeRule.name : null;
     }
 
     public isPaused(): boolean {
@@ -158,9 +197,11 @@ export class RotationCoordinator {
             }
 
             const body = lines.join(' | ');
+            const activeRuleName = this.getActiveRuleName();
+            const title = activeRuleName ? `Wallpaper Changed (${activeRuleName})` : 'Wallpaper Changed';
 
             const notification = new Notification({
-                title: 'Wallpaper Changed',
+                title,
                 body: body || 'Updated desktop background',
                 silent: false
             });
@@ -178,24 +219,200 @@ export class RotationCoordinator {
         }
     }
 
-    private fetchActiveRotationRule(port: number): Promise<any> {
+    private fetchActiveRotationRule(port: number): Promise<FetchActiveRuleResult> {
         return new Promise((resolve) => {
             const url = `http://127.0.0.1:${port}/api/rotation-rules/active`;
             http.get(url, (res) => {
+                if (res.statusCode !== HTTP_STATUS_OK) {
+                    res.resume();
+                    resolve({ ok: false });
+                    return;
+                }
                 let data = '';
                 res.on('data', (chunk) => { data += chunk; });
                 res.on('end', () => {
                     try {
                         const rule = JSON.parse(data);
-                        resolve(rule && rule.id ? rule : null);
+                        resolve({ ok: true, rule: rule && rule.id ? rule : null });
                     } catch {
-                        resolve(null);
+                        resolve({ ok: false });
                     }
                 });
             }).on('error', () => {
-                resolve(null);
+                resolve({ ok: false });
             });
         });
+    }
+
+    private isSameRuleState(a: ActiveRotationRuleInfo | null, b: ActiveRotationRuleInfo | null): boolean {
+        if (a === b) return true;
+        if (!a || !b) return false;
+        return (
+            a.id === b.id &&
+            a.name === b.name &&
+            a.source === b.source &&
+            String(a.playlist_id ?? '') === String(b.playlist_id ?? '') &&
+            String(a.style ?? '') === String(b.style ?? '')
+        );
+    }
+
+    private recomputeEffectiveConfigs(): void {
+        const effectiveGlobal: GlobalRotationConfig = {
+            ...this.baseGlobalConfig
+        };
+
+        if (this.activeRule) {
+            effectiveGlobal.source = this.activeRule.source;
+            effectiveGlobal.playlistId =
+                this.activeRule.source === 'playlist' && this.activeRule.playlist_id != null
+                    ? String(this.activeRule.playlist_id)
+                    : '';
+            if (this.activeRule.style) {
+                effectiveGlobal.style = this.activeRule.style;
+            }
+        }
+
+        this.globalRotationConfig = effectiveGlobal;
+
+        const nextMonitorConfigs = new Map<number, MonitorRotationConfig>();
+        this.baseMonitorConfigs.forEach((rawConfig, index) => {
+            if (rawConfig.enabled) {
+                nextMonitorConfigs.set(index, { ...rawConfig });
+            } else {
+                nextMonitorConfigs.set(index, {
+                    enabled: false,
+                    mode: effectiveGlobal.mode,
+                    interval: effectiveGlobal.interval,
+                    source: effectiveGlobal.source,
+                    playlistId: effectiveGlobal.playlistId,
+                    favoriteProbability: effectiveGlobal.favoriteProbability,
+                    style: effectiveGlobal.style
+                });
+            }
+        });
+
+        this.monitorConfigs = nextMonitorConfigs;
+    }
+
+    private getEffectiveConfigForMonitor(monitorIndex: number): MonitorRotationConfig | GlobalRotationConfig {
+        if (monitorIndex === -1) {
+            return this.globalRotationConfig;
+        }
+        const monitorConf = this.monitorConfigs.get(monitorIndex);
+        return monitorConf && monitorConf.enabled ? monitorConf : this.globalRotationConfig;
+    }
+
+    public async refreshActiveRotationRule(port: number): Promise<{
+        idChanged: boolean;
+        stateChanged: boolean;
+        activeRule: ActiveRotationRuleInfo | null;
+    }> {
+        if (this.activeFetchSettingsPromise) {
+            await this.activeFetchSettingsPromise;
+        }
+
+        const result = await this.fetchActiveRotationRule(port);
+        if (!result.ok) {
+            return {
+                idChanged: false,
+                stateChanged: false,
+                activeRule: this.activeRule
+            };
+        }
+
+        const nextRule = result.rule;
+        const prevId = this.lastActiveRuleId;
+        const nextId = nextRule ? nextRule.id : null;
+        const idChanged = prevId !== nextId;
+        const stateChanged = !this.isSameRuleState(this.activeRule, nextRule);
+
+        this.activeRule = nextRule;
+        this.lastActiveRuleId = nextId;
+
+        if (stateChanged) {
+            if (nextRule) {
+                console.log(`[Rotation Coordinator] Applying active scheduled rule override: "${nextRule.name}"`);
+            } else if (prevId !== null) {
+                console.log('[Rotation Coordinator] Active scheduled rule expired; restoring global defaults.');
+            }
+
+            if (!this.hasLoadedBaseSettings) {
+                this.baseGlobalConfig = { ...this.globalRotationConfig };
+                const snapshotMonitors = new Map<number, MonitorRotationConfig>();
+                this.monitorConfigs.forEach((cfg, idx) => {
+                    snapshotMonitors.set(idx, { ...cfg });
+                });
+                this.baseMonitorConfigs = snapshotMonitors;
+                this.hasLoadedBaseSettings = true;
+            }
+
+            this.recomputeEffectiveConfigs();
+            this.onMenuUpdateCallback?.();
+        }
+
+        return { idChanged, stateChanged, activeRule: nextRule };
+    }
+
+    private startScheduleBoundaryCheck(port: number): void {
+        this.clearScheduleTimers();
+        if (!this.isSupported || this.isStopped) {
+            return;
+        }
+
+        const msUntilNextMinute =
+            SCHEDULE_CHECK_INTERVAL_MS - (Date.now() % SCHEDULE_CHECK_INTERVAL_MS) + SCHEDULE_BOUNDARY_BUFFER_MS;
+
+        this.scheduleAlignTimeout = setTimeout(() => {
+            this.scheduleAlignTimeout = null;
+            if (this.isStopped || this.context.isQuitting()) {
+                return;
+            }
+            void this.checkScheduleBoundary(port);
+            this.scheduleCheckInterval = setInterval(() => {
+                if (this.isStopped || this.context.isQuitting()) {
+                    return;
+                }
+                void this.checkScheduleBoundary(port);
+            }, SCHEDULE_CHECK_INTERVAL_MS);
+        }, msUntilNextMinute);
+    }
+
+    private clearScheduleTimers(): void {
+        if (this.scheduleAlignTimeout) {
+            clearTimeout(this.scheduleAlignTimeout);
+            this.scheduleAlignTimeout = null;
+        }
+        if (this.scheduleCheckInterval) {
+            clearInterval(this.scheduleCheckInterval);
+            this.scheduleCheckInterval = null;
+        }
+    }
+
+    public async checkScheduleBoundary(port: number): Promise<void> {
+        if (this.isStopped || this.globalRotationConfig.paused || getPowerStateSuspended()) {
+            return;
+        }
+
+        const { idChanged } = await this.refreshActiveRotationRule(port);
+        if (!idChanged) {
+            return;
+        }
+
+        const displays = await getOrderedDisplays();
+        if (displays.length === 0) {
+            if (this.globalRotationConfig.mode === 'native') {
+                await this.triggerNativeRotation(port, -1, true);
+            }
+            return;
+        }
+
+        for (const display of displays) {
+            const config = this.monitorConfigs.get(display.index);
+            const isOverride = Boolean(config && config.enabled);
+            if (!isOverride && this.globalRotationConfig.mode === 'native') {
+                await this.triggerNativeRotation(port, display.index, true);
+            }
+        }
     }
 
     public async fetchRotationSettings(port: number): Promise<boolean> {
@@ -224,49 +441,51 @@ export class RotationCoordinator {
                                 return found !== undefined && found.value !== null ? found.value : def;
                             };
 
-                            this.globalRotationConfig = {
+                            const parsedGlobalFav = parseFloat(String(getVal('favorite_rotation_probability', '0.4')));
+                            this.baseGlobalConfig = {
                                 mode: String(getVal('wallpaper_rotation_mode', 'displayfusion')) as any,
                                 interval: parseInt(String(getVal('wallpaper_rotation_interval', '15')), 10) || 15,
                                 source: String(getVal('wallpaper_rotation_source', 'entire_library')) as any,
                                 playlistId: String(getVal('wallpaper_rotation_playlist_id', '')),
-                                favoriteProbability: parseFloat(String(getVal('favorite_rotation_probability', '0.4'))) || 0.4,
+                                favoriteProbability: Number.isNaN(parsedGlobalFav) ? 0.4 : parsedGlobalFav,
                                 style: String(getVal('wallpaper_rotation_style', 'fill')) as any,
                                 paused: String(getVal('wallpaper_rotation_paused', 'false')) === 'true'
                             };
                             this.rotationNotificationsEnabled = String(getVal('wallpaper_rotation_notifications_enabled', 'true')) !== 'false';
+
+                            const baseMonitors = new Map<number, MonitorRotationConfig>();
+                            displays.forEach((display) => {
+                                const index = display.index;
+                                const overrideVal = getVal(`monitor_${index}_override_enabled`, false);
+                                const overrideEnabled = overrideVal === true || String(overrideVal) === 'true';
+                                const parsedMonFav = parseFloat(
+                                    String(getVal(`monitor_${index}_favorite_rotation_probability`, String(this.baseGlobalConfig.favoriteProbability)))
+                                );
+
+                                baseMonitors.set(index, {
+                                    enabled: overrideEnabled,
+                                    mode: String(getVal(`monitor_${index}_wallpaper_rotation_mode`, this.baseGlobalConfig.mode)) as any,
+                                    interval: parseInt(String(getVal(`monitor_${index}_wallpaper_rotation_interval`, String(this.baseGlobalConfig.interval))), 10) || 15,
+                                    source: String(getVal(`monitor_${index}_wallpaper_rotation_source`, this.baseGlobalConfig.source)) as any,
+                                    playlistId: String(getVal(`monitor_${index}_wallpaper_rotation_playlist_id`, this.baseGlobalConfig.playlistId)),
+                                    favoriteProbability: Number.isNaN(parsedMonFav) ? 0.4 : parsedMonFav,
+                                    style: String(getVal(`monitor_${index}_wallpaper_rotation_style`, this.baseGlobalConfig.style)) as any
+                                });
+                            });
+                            this.baseMonitorConfigs = baseMonitors;
+                            this.hasLoadedBaseSettings = true;
+
                             this.fetchCurrentWallpaperInfo(port);
 
-                            void this.fetchActiveRotationRule(port).then((activeRule) => {
-                                if (activeRule) {
-                                    console.log(`[Rotation Coordinator] Applying active scheduled rule override: "${activeRule.name}"`);
-                                    this.globalRotationConfig.source = activeRule.source;
-                                    if (activeRule.playlist_id) {
-                                        this.globalRotationConfig.playlistId = String(activeRule.playlist_id);
+                            void this.fetchActiveRotationRule(port).then((result) => {
+                                if (result.ok) {
+                                    if (result.rule) {
+                                        console.log(`[Rotation Coordinator] Applying active scheduled rule override: "${result.rule.name}"`);
                                     }
-                                    if (activeRule.style) {
-                                        this.globalRotationConfig.style = activeRule.style;
-                                    }
+                                    this.activeRule = result.rule;
+                                    this.lastActiveRuleId = result.rule ? result.rule.id : null;
                                 }
-
-                                const newConfigs = new Map<number, MonitorRotationConfig>();
-
-                                displays.forEach((display) => {
-                                    const index = display.index;
-                                    const overrideVal = getVal(`monitor_${index}_override_enabled`, false);
-                                    const overrideEnabled = overrideVal === true || String(overrideVal) === 'true';
-
-                                    newConfigs.set(index, {
-                                        enabled: overrideEnabled,
-                                        mode: (overrideEnabled ? String(getVal(`monitor_${index}_wallpaper_rotation_mode`, this.globalRotationConfig.mode)) : this.globalRotationConfig.mode) as any,
-                                        interval: overrideEnabled ? (parseInt(String(getVal(`monitor_${index}_wallpaper_rotation_interval`, String(this.globalRotationConfig.interval))), 10) || 15) : this.globalRotationConfig.interval,
-                                        source: (overrideEnabled ? String(getVal(`monitor_${index}_wallpaper_rotation_source`, this.globalRotationConfig.source)) : this.globalRotationConfig.source) as any,
-                                        playlistId: overrideEnabled ? String(getVal(`monitor_${index}_wallpaper_rotation_playlist_id`, this.globalRotationConfig.playlistId)) : this.globalRotationConfig.playlistId,
-                                        favoriteProbability: overrideEnabled ? (parseFloat(String(getVal(`monitor_${index}_favorite_rotation_probability`, String(this.globalRotationConfig.favoriteProbability)))) || 0.4) : this.globalRotationConfig.favoriteProbability,
-                                        style: (overrideEnabled ? String(getVal(`monitor_${index}_wallpaper_rotation_style`, this.globalRotationConfig.style)) : this.globalRotationConfig.style) as any
-                                    });
-                                });
-
-                                this.monitorConfigs = newConfigs;
+                                this.recomputeEffectiveConfigs();
                                 this.onMenuUpdateCallback?.();
                                 resolve(true);
                             });
@@ -343,7 +562,7 @@ export class RotationCoordinator {
         }
     }
 
-    public async triggerNativeRotation(port: number, monitorIndex: number): Promise<void> {
+    public async triggerNativeRotation(port: number, monitorIndex: number, skipRuleRefresh = false): Promise<void> {
         if (monitorIndex !== -1 && this.pendingTriggerMonitors.has(monitorIndex)) {
             console.log(`[Rotation Coordinator] Rotation already pending for Monitor ${monitorIndex + 1}. Skipping trigger.`);
             return;
@@ -359,17 +578,21 @@ export class RotationCoordinator {
             console.warn('[Rotation Coordinator] Fullscreen/Game check failed:', err);
         }
 
+        if (!skipRuleRefresh) {
+            await this.refreshActiveRotationRule(port);
+        }
+
         if (monitorIndex === -1) {
             const displays = await getOrderedDisplays();
             for (const display of displays) {
-                await this.triggerNativeRotation(port, display.index);
+                await this.triggerNativeRotation(port, display.index, true);
             }
             return;
         }
 
         console.log(`[Rotation Coordinator] Triggering native rotation for Monitor ${monitorIndex + 1}...`);
 
-        const config = this.monitorConfigs.get(monitorIndex) || this.globalRotationConfig;
+        const config = this.getEffectiveConfigForMonitor(monitorIndex);
 
         let randomUrl = `/api/images/random/file`;
         if (config.source === 'playlist' && config.playlistId) {
@@ -516,6 +739,8 @@ export class RotationCoordinator {
         void this.fetchRotationSettings(port).then(async (ok) => {
             if (ok) {
                 void this.setupNativeTimers(port);
+            } else {
+                await this.refreshActiveRotationRule(port);
             }
 
             const displays = await getOrderedDisplays();
@@ -526,7 +751,7 @@ export class RotationCoordinator {
             }
 
             for (const monIdx of plan.nativeMonitors) {
-                await this.triggerNativeRotation(port, monIdx);
+                await this.triggerNativeRotation(port, monIdx, true);
             }
         });
     }
@@ -597,7 +822,7 @@ export class RotationCoordinator {
                 void this.applyNativeWallpaper(port, image, -1);
             }
         } else {
-            const config = this.monitorConfigs.get(monitorIdx) || this.globalRotationConfig;
+            const config = this.getEffectiveConfigForMonitor(monitorIdx);
 
             if (config.mode === 'native') {
                 void this.applyNativeWallpaper(port, image, monitorIdx);
@@ -638,7 +863,7 @@ export class RotationCoordinator {
         }
 
         const fileUrl = `http://127.0.0.1:${port}/api/images/file/${image.id}?${params.toString()}`;
-        const config = monitorIndex === -1 ? this.globalRotationConfig : (this.monitorConfigs.get(monitorIndex) || this.globalRotationConfig);
+        const config = this.getEffectiveConfigForMonitor(monitorIndex);
         const style = config.style || 'fill';
 
         const safeCleanupTempFile = (stream: fs.WriteStream, filePath: string) => {
@@ -718,6 +943,7 @@ export class RotationCoordinator {
             if (ok) {
                 void this.setupNativeTimers(port);
             }
+            this.startScheduleBoundaryCheck(port);
 
             const url = `http://127.0.0.1:${port}/api/rotation-history/events`;
             console.log(`[Rotation Coordinator] Connecting to SSE at ${url}`);
@@ -817,6 +1043,7 @@ export class RotationCoordinator {
 
     public stop(): void {
         this.isStopped = true;
+        this.clearScheduleTimers();
         if (this.setupTimersDebounceTimeout) {
             clearTimeout(this.setupTimersDebounceTimeout);
             this.setupTimersDebounceTimeout = null;

@@ -160,6 +160,7 @@ describe('TrayManager', () => {
             setMenuUpdateCallback: vi.fn(),
             isPaused: vi.fn(() => false),
             getActiveMonitorWallpapers: vi.fn(() => new Map()),
+            getActiveRuleName: vi.fn(() => null),
             triggerSkipViaApi: vi.fn(),
             togglePauseStateViaApi: vi.fn(),
         } as unknown as RotationCoordinator;
@@ -248,5 +249,40 @@ describe('TrayManager', () => {
         expect(createEmptySpy).toHaveBeenCalledTimes(1);
         expect(emptyImage.resize).not.toHaveBeenCalled();
         expect(trayConstructorSpy).toHaveBeenCalledWith(emptyImage);
+    });
+
+    it('displays Global schedule status in tray menu when no scheduled rule is active', async () => {
+        const loadedImage = createMockNativeImage('vault-icon');
+        createFromBufferSpy.mockReturnValueOnce(loadedImage);
+
+        const manager = new TrayManager(mockContext, mockCoordinator);
+        await manager.create();
+
+        expect(menuBuildFromTemplateSpy).toHaveBeenCalledWith(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    label: '🌐 Schedule: Global',
+                    enabled: false,
+                }),
+            ])
+        );
+    });
+
+    it('displays active scheduled rule name in tray menu when a rule is active', async () => {
+        vi.mocked(mockCoordinator.getActiveRuleName).mockReturnValue('Night Mode');
+        const loadedImage = createMockNativeImage('vault-icon');
+        createFromBufferSpy.mockReturnValueOnce(loadedImage);
+
+        const manager = new TrayManager(mockContext, mockCoordinator);
+        await manager.create();
+
+        expect(menuBuildFromTemplateSpy).toHaveBeenCalledWith(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    label: '🕒 Schedule: Night Mode',
+                    enabled: false,
+                }),
+            ])
+        );
     });
 });
