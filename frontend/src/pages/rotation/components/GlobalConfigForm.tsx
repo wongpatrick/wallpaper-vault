@@ -3,7 +3,7 @@
  * Module: Global Config Form
  * Description: Renders rotation mode, style, source, playlist, probability, and interval settings using RotationFormContext.
  */
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import {
     Paper, Select, Button, Stack, Tabs, Switch,
     Box, Text, Badge, Slider, NumberInput, Alert, Group
@@ -11,6 +11,8 @@ import {
 import {
     IconSettings, IconClock, IconDeviceDesktop, IconInfoCircle
 } from '@tabler/icons-react';
+import { useGetActiveRuleApiRotationRulesActiveGet } from '../../../api/generated/rotation-rules/rotation-rules';
+import type { RotationRule } from '../../../api/model/rotationRule';
 import { RotationRulesManager } from '../../../components/RotationRulesManager';
 import type { MonitorInfo } from '../hooks/useMonitors';
 import type { ConfigState } from '../hooks/useRotationConfig';
@@ -35,10 +37,22 @@ const INTERVAL_MIN = 1;
 const INTERVAL_MAX = 1440;
 const DEFAULT_INTERVAL = 15;
 const DISABLED_OPACITY = 0.5;
+const MINUTE_MS = 60_000;
+const MINUTE_BOUNDARY_BUFFER_MS = 250;
 
 function getMonitorDisplayName(monitors: MonitorInfo[], tabKey: string): string | number {
     const activeMon = monitors.find(mon => String(mon.index) === tabKey);
     return activeMon?.winNum || (Number(tabKey) + 1);
+}
+
+function formatRuleTargetSummary(
+    rule: RotationRule,
+    playlists: Array<{ id: number; name: string }> | undefined
+): string {
+    const sourceLabel = rule.source === 'playlist'
+        ? `Playlist: ${playlists?.find(p => p.id === rule.playlist_id)?.name ?? `#${rule.playlist_id ?? ''}`}`
+        : 'Source: Entire Library';
+    return rule.style ? `${sourceLabel}, Style: ${rule.style}` : sourceLabel;
 }
 
 export function GlobalConfigForm() {
@@ -54,6 +68,27 @@ export function GlobalConfigForm() {
         saving,
         handleSaveSettings
     } = useRotationFormContext();
+
+    const { data: activeRuleData, refetch: refetchActiveRule } = useGetActiveRuleApiRotationRulesActiveGet();
+    const activeRule = activeRuleData ?? null;
+
+    useEffect(() => {
+        let intervalId: ReturnType<typeof setInterval> | null = null;
+        const msUntilNextMinute = MINUTE_MS - (Date.now() % MINUTE_MS) + MINUTE_BOUNDARY_BUFFER_MS;
+        const alignTimeoutId = setTimeout(() => {
+            void refetchActiveRule();
+            intervalId = setInterval(() => {
+                void refetchActiveRule();
+            }, MINUTE_MS);
+        }, msUntilNextMinute);
+
+        return () => {
+            clearTimeout(alignTimeoutId);
+            if (intervalId) {
+                clearInterval(intervalId);
+            }
+        };
+    }, [refetchActiveRule]);
 
     const playlistData = useMemo(() => {
         return playlists?.map(p => ({ value: String(p.id), label: p.name })) || [];
@@ -88,7 +123,17 @@ export function GlobalConfigForm() {
                 <Tabs value={activeConfigTab} onChange={(val) => setActiveConfigTab(val || 'global')}>
                     <Tabs.List mb="md">
                         <Tabs.Tab value="global" leftSection={<IconSettings size="0.8rem" />}>Global</Tabs.Tab>
-                        <Tabs.Tab value="rules" leftSection={<IconClock size="0.8rem" />}>Scheduled Rules</Tabs.Tab>
+                        <Tabs.Tab
+                            value="rules"
+                            leftSection={<IconClock size="0.8rem" />}
+                            rightSection={activeRule ? (
+                                <Badge size="xs" color="green" variant="filled">
+                                    Active
+                                </Badge>
+                            ) : undefined}
+                        >
+                            Scheduled Rules
+                        </Tabs.Tab>
                         {monitors.map(m => (
                             <Tabs.Tab key={m.index} value={String(m.index)} leftSection={<IconDeviceDesktop size="0.8rem" />}>
                                 Monitor {m.winNum || (m.index + 1)}
@@ -96,13 +141,76 @@ export function GlobalConfigForm() {
                         ))}
                     </Tabs.List>
 
+                    {activeConfigTab === 'global' && (
+                        activeRule ? (
+                            <Alert
+                                icon={<IconClock size="1rem" />}
+                                color="green"
+                                variant="light"
+                                title={`Scheduled Rule Active: ${activeRule.name}`}
+                                mb="md"
+                            >
+                                <Text size="sm">
+                                    Global rotation source and style are currently overridden by <strong>{activeRule.name}</strong> ({formatRuleTargetSummary(activeRule, playlists)}). Underlying global defaults remain saved below and will resume when this schedule ends.
+                                </Text>
+                            </Alert>
+                        ) : (
+                            <Alert
+                                icon={<IconSettings size="1rem" />}
+                                color="gray"
+                                variant="light"
+                                title="Using Global Settings"
+                                mb="md"
+                            >
+                                <Text size="sm">
+                                    No scheduled override rule is currently active. Non-overridden monitors follow the global defaults below.
+                                </Text>
+                            </Alert>
+                        )
+                    )}
+
                     {activeConfigTab !== 'global' && activeConfigTab !== 'rules' && (
-                        <Switch
-                            label={`Override global rotation rules for Monitor ${getMonitorDisplayName(monitors, activeConfigTab)}`}
-                            checked={!!activeTabConfig.overrideEnabled}
-                            onChange={(event) => updateActiveTabConfig({ overrideEnabled: event.currentTarget.checked })}
-                            mb="md"
-                        />
+                        <Stack gap="sm" mb="md">
+                            <Switch
+                                label={`Override global rotation rules for Monitor ${getMonitorDisplayName(monitors, activeConfigTab)}`}
+                                checked={!!activeTabConfig.overrideEnabled}
+                                onChange={(event) => updateActiveTabConfig({ overrideEnabled: event.currentTarget.checked })}
+                            />
+                            {activeTabConfig.overrideEnabled ? (
+                                <Alert
+                                    icon={<IconDeviceDesktop size="1rem" />}
+                                    color="blue"
+                                    variant="light"
+                                    title="Per-Monitor Override Active"
+                                >
+                                    <Text size="sm">
+                                        Custom settings for Monitor {getMonitorDisplayName(monitors, activeConfigTab)} take precedence over active scheduled rules and global settings.
+                                    </Text>
+                                </Alert>
+                            ) : activeRule ? (
+                                <Alert
+                                    icon={<IconClock size="1rem" />}
+                                    color="green"
+                                    variant="light"
+                                    title={`Inheriting Scheduled Rule: ${activeRule.name}`}
+                                >
+                                    <Text size="sm">
+                                        Monitor {getMonitorDisplayName(monitors, activeConfigTab)} is currently inheriting <strong>{activeRule.name}</strong> ({formatRuleTargetSummary(activeRule, playlists)}). Enable override above to customize this monitor independently.
+                                    </Text>
+                                </Alert>
+                            ) : (
+                                <Alert
+                                    icon={<IconSettings size="1rem" />}
+                                    color="gray"
+                                    variant="light"
+                                    title="Inheriting Global Settings"
+                                >
+                                    <Text size="sm">
+                                        Monitor {getMonitorDisplayName(monitors, activeConfigTab)} is currently inheriting your base global rotation settings.
+                                    </Text>
+                                </Alert>
+                            )}
+                        </Stack>
                     )}
 
                     {activeConfigTab === 'rules' ? (

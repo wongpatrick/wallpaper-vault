@@ -3,6 +3,7 @@
  */
 /* eslint-disable no-magic-numbers */
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useAppNotifications } from '../../../hooks/useAppNotifications';
 import {
     useReadCurrentWallpaperApiRotationHistoryCurrentGet,
@@ -10,6 +11,7 @@ import {
     useTriggerSkipApiRotationHistorySkipPost,
     useReadCurrentMonitorsWallpapersApiRotationHistoryCurrentMonitorsGet
 } from '../../../api/generated/rotation-history/rotation-history';
+import { getGetActiveRuleApiRotationRulesActiveGetQueryKey } from '../../../api/generated/rotation-rules/rotation-rules';
 import { useUpdateImageApiImagesImageIdPatch } from '../../../api/generated/images/images';
 import { API_BASE_URL } from '../../../config';
 import { AXIOS_INSTANCE } from '../../../api/axios-instance';
@@ -17,6 +19,7 @@ import type { ImageDetail } from '../../../api/model';
 import type { MonitorInfo } from './useMonitors';
 
 export function useActiveWallpaper(monitors: MonitorInfo[], activeMonitorPreview: string) {
+    const queryClient = useQueryClient();
     const { showNotification } = useAppNotifications();
     const { data: currentImage, isLoading: currentLoading, refetch: refetchCurrent } = 
         useReadCurrentWallpaperApiRotationHistoryCurrentGet(undefined, {
@@ -116,12 +119,15 @@ export function useActiveWallpaper(monitors: MonitorInfo[], activeMonitorPreview
                     refetchCurrent();
                     refetchHistory();
                     refetchCurrentMonitors();
+                    void queryClient.invalidateQueries({ queryKey: getGetActiveRuleApiRotationRulesActiveGetQueryKey() });
                     const target = data.target_monitor || 'all';
                     setActiveWallpapers(prev => ({
                         ...prev,
                         [target]: data.image
                     }));
                     fetchSystemWallpapers();
+                } else if (data.event === 'ping') {
+                    void queryClient.invalidateQueries({ queryKey: getGetActiveRuleApiRotationRulesActiveGetQueryKey() });
                 }
             } catch {
                 // ignore parsing errors
@@ -131,7 +137,7 @@ export function useActiveWallpaper(monitors: MonitorInfo[], activeMonitorPreview
         return () => {
             eventSource.close();
         };
-    }, [refetchCurrent, refetchHistory, refetchCurrentMonitors, fetchSystemWallpapers]);
+    }, [refetchCurrent, refetchHistory, refetchCurrentMonitors, fetchSystemWallpapers, queryClient]);
 
     const activeWallpaper = useMemo(() => {
         if (activeMonitorPreview === 'all') {

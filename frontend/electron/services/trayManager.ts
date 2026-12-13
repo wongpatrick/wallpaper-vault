@@ -115,6 +115,7 @@ export class TrayManager {
         if (!this.tray) return;
         const isPaused = this.coordinator.isPaused();
         const activeWallpapers = this.coordinator.getActiveMonitorWallpapers();
+        const activeRuleName = this.coordinator.getActiveRuleName();
 
         const headerItems: MenuItemConstructorOptions[] = [];
 
@@ -145,6 +146,11 @@ export class TrayManager {
                 enabled: false
             });
         }
+
+        headerItems.push({
+            label: activeRuleName ? `🕒 Schedule: ${activeRuleName}` : '🌐 Schedule: Global',
+            enabled: false
+        });
 
         const contextMenu = Menu.buildFromTemplate([
             ...headerItems,

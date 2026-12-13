@@ -7,15 +7,31 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 
-vi.mock('electron', () => ({
-    app: {
-        getPath: vi.fn(() => process.cwd())
-    },
-    Notification: vi.fn(),
-    screen: {
-        getAllDisplays: vi.fn(() => [])
-    }
+const { notificationConstructorSpy, notificationShowSpy } = vi.hoisted(() => ({
+    notificationConstructorSpy: vi.fn(),
+    notificationShowSpy: vi.fn()
 }));
+
+vi.mock('electron', () => {
+    class MockNotification {
+        static isSupported = vi.fn(() => true);
+        constructor(options: unknown) {
+            notificationConstructorSpy(options);
+        }
+        on = vi.fn();
+        show = notificationShowSpy;
+    }
+
+    return {
+        app: {
+            getPath: vi.fn(() => process.cwd())
+        },
+        Notification: MockNotification,
+        screen: {
+            getAllDisplays: vi.fn(() => [])
+        }
+    };
+});
 
 import { RotationCoordinator } from './rotationCoordinator';
 import * as monitorLayout from './monitorLayout';
@@ -206,7 +222,7 @@ describe('RotationCoordinator', () => {
 
         // Calling start with force should reconnect
         coordinator.start(8000, true);
-        await vi.runAllTimersAsync();
+        await vi.advanceTimersByTimeAsync(500);
         expect(getSpy).toHaveBeenCalled();
 
         coordinator.stop();
@@ -290,6 +306,18 @@ describe('RotationCoordinator', () => {
 
         vi.spyOn(http.default, 'get').mockImplementation(((url: any, cb: any) => {
             const parsed = new URL(String(url));
+            if (parsed.pathname === '/api/rotation-rules/active') {
+                const res = new PassThrough() as any;
+                res.statusCode = 200;
+                res.headers = { 'content-type': 'application/json' };
+                process.nextTick(() => {
+                    cb(res);
+                    res.end(Buffer.from('null'));
+                });
+                const req = new EventEmitter() as any;
+                req.destroy = vi.fn();
+                return req;
+            }
             const mon = parsed.searchParams.get('target_monitor');
             events.push(`http-${mon}`);
             const res = new PassThrough() as any;
@@ -350,5 +378,417 @@ describe('RotationCoordinator', () => {
 
         coordinator.stop();
         fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    it('preserves Per-Monitor Override > Active Scheduled Rule > Base Global Settings precedence and restores base global on expiration', async () => {
+        const http = await import('node:http');
+        const { PassThrough } = await import('node:stream');
+
+        let currentActiveRule: any = null;
+        const settingsPayload = [
+            { key: 'wallpaper_rotation_mode', value: 'native' },
+            { key: 'wallpaper_rotation_interval', value: '20' },
+            { key: 'wallpaper_rotation_source', value: 'playlist' },
+            { key: 'wallpaper_rotation_playlist_id', value: '20' },
+            { key: 'wallpaper_rotation_style', value: 'fit' },
+            { key: 'favorite_rotation_probability', value: '0.35' },
+            { key: 'monitor_0_override_enabled', value: 'true' },
+            { key: 'monitor_0_wallpaper_rotation_mode', value: 'native' },
+            { key: 'monitor_0_wallpaper_rotation_interval', value: '10' },
+            { key: 'monitor_0_wallpaper_rotation_source', value: 'playlist' },
+            { key: 'monitor_0_wallpaper_rotation_playlist_id', value: '10' },
+            { key: 'monitor_0_wallpaper_rotation_style', value: 'center' },
+            { key: 'monitor_1_override_enabled', value: 'false' }
+        ];
+
+        vi.spyOn(http.default, 'get').mockImplementation(((url: any, cb: any) => {
+            const parsed = new URL(String(url));
+            const res = new PassThrough() as any;
+            res.statusCode = 200;
+            res.headers = { 'content-type': 'application/json' };
+            process.nextTick(() => {
+                cb(res);
+                if (parsed.pathname === '/api/settings/') {
+                    res.end(JSON.stringify(settingsPayload));
+                } else if (parsed.pathname === '/api/rotation-rules/active') {
+                    res.end(JSON.stringify(currentActiveRule));
+                } else if (parsed.pathname === '/api/rotation-history/current-monitors') {
+                    res.end(JSON.stringify({}));
+                } else {
+                    res.end('null');
+                }
+            });
+            const req = new EventEmitter() as any;
+            req.destroy = vi.fn();
+            return req;
+        }) as any);
+
+        const onMenuUpdate = vi.fn();
+        const coordinator = new RotationCoordinator(mockContext, onMenuUpdate, undefined, true);
+        vi.useRealTimers();
+
+        // 1. Initial load: no active rule -> Global applies to non-overridden Monitor 1, Monitor 0 keeps override
+        const ok = await coordinator.fetchRotationSettings(8000);
+        expect(ok).toBe(true);
+        expect(coordinator.getActiveRuleName()).toBeNull();
+        expect(coordinator.getGlobalConfig()).toMatchObject({
+            source: 'playlist',
+            playlistId: '20',
+            style: 'fit'
+        });
+        const initialMonitors = (coordinator as any).monitorConfigs as Map<number, any>;
+        expect(initialMonitors.get(0)).toMatchObject({
+            enabled: true,
+            source: 'playlist',
+            playlistId: '10',
+            style: 'center'
+        });
+        expect(initialMonitors.get(1)).toMatchObject({
+            enabled: false,
+            source: 'playlist',
+            playlistId: '20',
+            style: 'fit'
+        });
+
+        // 2. Scheduled rule activates (null -> rule 5)
+        onMenuUpdate.mockClear();
+        currentActiveRule = {
+            id: 5,
+            name: 'Night Mode',
+            source: 'playlist',
+            playlist_id: 99,
+            style: 'fill'
+        };
+        const activated = await coordinator.refreshActiveRotationRule(8000);
+        expect(activated.idChanged).toBe(true);
+        expect(coordinator.getActiveRuleName()).toBe('Night Mode');
+        expect(onMenuUpdate).toHaveBeenCalledTimes(1);
+
+        // Base global config remains intact while effective global & Monitor 1 reflect rule 5; Monitor 0 untouched
+        expect(coordinator.getBaseGlobalConfig()).toMatchObject({
+            source: 'playlist',
+            playlistId: '20',
+            style: 'fit'
+        });
+        expect(coordinator.getGlobalConfig()).toMatchObject({
+            source: 'playlist',
+            playlistId: '99',
+            style: 'fill'
+        });
+        const ruleMonitors = (coordinator as any).monitorConfigs as Map<number, any>;
+        expect(ruleMonitors.get(0)).toMatchObject({
+            enabled: true,
+            source: 'playlist',
+            playlistId: '10',
+            style: 'center'
+        });
+        expect(ruleMonitors.get(1)).toMatchObject({
+            enabled: false,
+            source: 'playlist',
+            playlistId: '99',
+            style: 'fill'
+        });
+
+        // 3. Rule-to-rule transition (rule 5 with style 'fill' -> rule 8 with null style) restores base style 'fit'
+        onMenuUpdate.mockClear();
+        currentActiveRule = {
+            id: 8,
+            name: 'Late Night Library',
+            source: 'entire_library',
+            playlist_id: null,
+            style: null
+        };
+        const switched = await coordinator.refreshActiveRotationRule(8000);
+        expect(switched.idChanged).toBe(true);
+        expect(coordinator.getActiveRuleName()).toBe('Late Night Library');
+        expect(coordinator.getGlobalConfig()).toMatchObject({
+            source: 'entire_library',
+            playlistId: '',
+            style: 'fit'
+        });
+
+        // 4. Scheduled rule expires (rule 8 -> null): restores base global defaults
+        onMenuUpdate.mockClear();
+        currentActiveRule = null;
+        const expired = await coordinator.refreshActiveRotationRule(8000);
+        expect(expired.idChanged).toBe(true);
+        expect(coordinator.getActiveRuleName()).toBeNull();
+        expect(onMenuUpdate).toHaveBeenCalledTimes(1);
+        expect(coordinator.getGlobalConfig()).toMatchObject({
+            source: 'playlist',
+            playlistId: '20',
+            style: 'fit'
+        });
+        const restoredMonitors = (coordinator as any).monitorConfigs as Map<number, any>;
+        expect(restoredMonitors.get(0)).toMatchObject({
+            enabled: true,
+            playlistId: '10',
+            style: 'center'
+        });
+        expect(restoredMonitors.get(1)).toMatchObject({
+            enabled: false,
+            source: 'playlist',
+            playlistId: '20',
+            style: 'fit'
+        });
+
+        coordinator.stop();
+    });
+
+    it('re-evaluates active rule during triggerNativeRotation before choosing random endpoint and style', async () => {
+        const fs = await import('node:fs');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const http = await import('node:http');
+        const { PassThrough } = await import('node:stream');
+        const { app } = await import('electron');
+        const { psDaemon } = await import('./powerShellDaemon');
+
+        const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wv-rot-rule-live-'));
+        vi.spyOn(app, 'getPath').mockReturnValue(tempDir);
+        vi.spyOn(psDaemon, 'run').mockResolvedValue('false');
+        const setWallpaperSpy = vi.spyOn(monitorLayout, 'setWallpaperNatively').mockResolvedValue(undefined);
+
+        let randomEndpointPath = '';
+        vi.spyOn(http.default, 'get').mockImplementation(((url: any, cb: any) => {
+            const parsed = new URL(String(url));
+            const res = new PassThrough() as any;
+            res.statusCode = 200;
+            process.nextTick(() => {
+                if (parsed.pathname === '/api/rotation-rules/active') {
+                    res.headers = { 'content-type': 'application/json' };
+                    cb(res);
+                    res.end(
+                        JSON.stringify({
+                            id: 7,
+                            name: 'Focus Hours',
+                            source: 'playlist',
+                            playlist_id: 42,
+                            style: 'stretch'
+                        })
+                    );
+                } else {
+                    randomEndpointPath = parsed.pathname;
+                    res.headers = { 'content-type': 'image/jpeg' };
+                    cb(res);
+                    res.end(Buffer.from('fake-jpg'));
+                }
+            });
+            const req = new EventEmitter() as any;
+            req.destroy = vi.fn();
+            return req;
+        }) as any);
+
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, true);
+        (coordinator as any).globalRotationConfig = {
+            mode: 'native',
+            interval: 15,
+            source: 'entire_library',
+            playlistId: '',
+            favoriteProbability: 0.4,
+            style: 'fill',
+            paused: false
+        };
+        vi.useRealTimers();
+
+        await coordinator.triggerNativeRotation(8000, 1);
+
+        expect(coordinator.getActiveRuleName()).toBe('Focus Hours');
+        expect(randomEndpointPath).toBe('/api/playlists/42/random/file');
+        expect(setWallpaperSpy).toHaveBeenCalledWith(expect.any(String), 1, 'stretch');
+
+        coordinator.stop();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    it('runs minute-aligned periodic schedule boundary check, rotates only non-overridden native monitors on transition, and cleans up timers in stop()', async () => {
+        const http = await import('node:http');
+
+        vi.setSystemTime(new Date('2026-12-12T17:59:45.000Z'));
+
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, true);
+        (coordinator as any).baseGlobalConfig = {
+            mode: 'native',
+            interval: 30,
+            source: 'entire_library',
+            playlistId: '',
+            favoriteProbability: 0.4,
+            style: 'fill',
+            paused: false
+        };
+        (coordinator as any).baseMonitorConfigs = new Map([
+            [
+                0,
+                {
+                    enabled: true,
+                    mode: 'native',
+                    interval: 10,
+                    source: 'playlist',
+                    playlistId: '5',
+                    favoriteProbability: 0.4,
+                    style: 'center'
+                }
+            ],
+            [
+                1,
+                {
+                    enabled: false,
+                    mode: 'native',
+                    interval: 30,
+                    source: 'entire_library',
+                    playlistId: '',
+                    favoriteProbability: 0.4,
+                    style: 'fill'
+                }
+            ]
+        ]);
+        (coordinator as any).hasLoadedBaseSettings = true;
+        (coordinator as any).recomputeEffectiveConfigs();
+
+        vi.spyOn(coordinator, 'fetchRotationSettings').mockResolvedValue(true);
+        const mockReq = new EventEmitter() as any;
+        mockReq.destroy = vi.fn();
+        vi.spyOn(http.default, 'get').mockReturnValue(mockReq);
+
+        let mockedActiveRule: any = {
+            id: 12,
+            name: 'Evening Chill',
+            source: 'playlist',
+            playlist_id: 88,
+            style: 'fit'
+        };
+        const fetchRuleSpy = vi
+            .spyOn(coordinator as any, 'fetchActiveRotationRule')
+            .mockImplementation(async () => ({ ok: true, rule: mockedActiveRule }));
+        const triggerSpy = vi.spyOn(coordinator, 'triggerNativeRotation').mockResolvedValue(undefined);
+
+        coordinator.start(8000, true);
+        await vi.advanceTimersByTimeAsync(500);
+
+        expect((coordinator as any).scheduleAlignTimeout).not.toBeNull();
+        expect(fetchRuleSpy).not.toHaveBeenCalled();
+
+        // Advance past 18:00:00.250 minute boundary (15.25s remaining from 17:59:45)
+        await vi.advanceTimersByTimeAsync(15_500);
+
+        expect(fetchRuleSpy).toHaveBeenCalledTimes(1);
+        expect(coordinator.getActiveRuleName()).toBe('Evening Chill');
+        // Monitor 1 (non-overridden) rotated immediately; Monitor 0 (overridden) untouched
+        expect(triggerSpy).toHaveBeenCalledTimes(1);
+        expect(triggerSpy).toHaveBeenCalledWith(8000, 1, true);
+        expect((coordinator as any).scheduleCheckInterval).not.toBeNull();
+
+        // Next 60s tick with same rule ID does NOT trigger redundant boundary rotation
+        triggerSpy.mockClear();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(fetchRuleSpy).toHaveBeenCalledTimes(2);
+        expect(triggerSpy).not.toHaveBeenCalled();
+
+        // When paused, periodic boundary check skips querying
+        (coordinator as any).globalRotationConfig.paused = true;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(fetchRuleSpy).toHaveBeenCalledTimes(2);
+
+        // Resume and expire rule (12 -> null) on next minute tick
+        (coordinator as any).globalRotationConfig.paused = false;
+        mockedActiveRule = null;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(fetchRuleSpy).toHaveBeenCalledTimes(3);
+        expect(coordinator.getActiveRuleName()).toBeNull();
+        expect(triggerSpy).toHaveBeenCalledTimes(1);
+        expect(triggerSpy).toHaveBeenCalledWith(8000, 1, true);
+
+        // stop() clears both alignment timeout and periodic interval
+        coordinator.stop();
+        expect((coordinator as any).scheduleAlignTimeout).toBeNull();
+        expect((coordinator as any).scheduleCheckInterval).toBeNull();
+    });
+
+    it('preserves currently active rule without spurious fallback rotation when /api/rotation-rules/active fails transiently', async () => {
+        const http = await import('node:http');
+        const { PassThrough } = await import('node:stream');
+
+        let failRequest = false;
+        vi.spyOn(http.default, 'get').mockImplementation(((url: any, cb: any) => {
+            const parsed = new URL(String(url));
+            const res = new PassThrough() as any;
+            if (parsed.pathname === '/api/rotation-rules/active' && failRequest) {
+                res.statusCode = 503;
+                process.nextTick(() => {
+                    cb(res);
+                    res.end('Service Unavailable');
+                });
+            } else {
+                res.statusCode = 200;
+                res.headers = { 'content-type': 'application/json' };
+                process.nextTick(() => {
+                    cb(res);
+                    res.end(
+                        JSON.stringify({
+                            id: 5,
+                            name: 'Night Mode',
+                            source: 'playlist',
+                            playlist_id: 99,
+                            style: 'stretch'
+                        })
+                    );
+                });
+            }
+            const req = new EventEmitter() as any;
+            req.destroy = vi.fn();
+            return req;
+        }) as any);
+
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, true);
+        (coordinator as any).baseGlobalConfig = {
+            mode: 'native',
+            interval: 15,
+            source: 'entire_library',
+            playlistId: '',
+            favoriteProbability: 0.4,
+            style: 'fill',
+            paused: false
+        };
+        (coordinator as any).hasLoadedBaseSettings = true;
+        vi.useRealTimers();
+
+        await coordinator.refreshActiveRotationRule(8000);
+        expect(coordinator.getActiveRuleName()).toBe('Night Mode');
+
+        failRequest = true;
+        const triggerSpy = vi.spyOn(coordinator, 'triggerNativeRotation').mockResolvedValue(undefined);
+        await coordinator.checkScheduleBoundary(8000);
+
+        expect(coordinator.getActiveRuleName()).toBe('Night Mode');
+        expect(coordinator.getGlobalConfig().playlistId).toBe('99');
+        expect(triggerSpy).not.toHaveBeenCalled();
+
+        coordinator.stop();
+    });
+
+    it('includes active scheduled rule name in desktop wallpaper notifications when active', () => {
+        notificationConstructorSpy.mockClear();
+        notificationShowSpy.mockClear();
+
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, false);
+        (coordinator as any).activeRule = {
+            id: 3,
+            name: 'Weekend Vibes',
+            source: 'entire_library'
+        };
+
+        coordinator.handleRotationEvent(
+            8000,
+            { id: 101, set_title: 'Cyberpunk Skyline', creator_names: ['ArtistA'] },
+            '0'
+        );
+
+        expect(notificationConstructorSpy).toHaveBeenCalledWith(
+            expect.objectContaining({
+                title: 'Wallpaper Changed (Weekend Vibes)',
+                body: 'M1: Cyberpunk Skyline by ArtistA'
+            })
+        );
+        expect(notificationShowSpy).toHaveBeenCalledTimes(1);
     });
 });
