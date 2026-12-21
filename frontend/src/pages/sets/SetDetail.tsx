@@ -33,6 +33,7 @@ export default function SetDetail() {
         enterSelectionMode, 
         selectedIds: selectedImageIds, 
         toggle: toggleImageSelect, 
+        selectRange: selectImageRange,
         selectAll, 
         clear: clearSelection 
     } = useSelection();
@@ -75,6 +76,14 @@ export default function SetDetail() {
         if (!set?.images) return;
         selectAll(set.images.map(img => img.id));
     };
+
+    const isAnyModalOpen =
+        modals.selectedImageIndex !== null ||
+        modals.activeModal !== null ||
+        modals.editingImage !== null ||
+        modals.croppingImage !== null ||
+        modals.movingSingleImage !== null ||
+        modals.wallpaperImage !== null;
 
     if (isLoading) {
         return <Center h={LOADER_HEIGHT}><Loader size="xl" /></Center>;
@@ -130,8 +139,12 @@ export default function SetDetail() {
                 selectionMode={selectionMode}
                 selectedImageIds={selectedImageIds}
                 toggleImageSelect={toggleImageSelect}
+                onSelectRange={selectImageRange}
+                onSelectAll={selectAll}
+                onClearSelection={clearSelection}
                 onImageClick={modals.handleImageClick}
                 onSetWallpaper={modals.handleSetWallpaper}
+                keyboardEnabled={!isAnyModalOpen}
             />
 
             <SetDetailModals 

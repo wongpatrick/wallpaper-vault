@@ -13,6 +13,7 @@ import { ImageGrid } from '../../components/images/ImageGrid';
 import { ColorExplorer } from './ColorExplorer';
 import { useUrlPagination } from '../../hooks/useUrlPagination';
 import { useSelection } from '../../hooks/useSelection';
+import { useGridKeyboardSelection } from '../../hooks/useGridKeyboardSelection';
 import { useGalleryFilterState } from './hooks/useGalleryFilterState';
 import { useGalleryModals } from './hooks/useGalleryModals';
 import { useGalleryStream } from './hooks/useGalleryStream';
@@ -36,6 +37,8 @@ export default function Images() {
         enterSelectionMode, 
         selectedIds: selectedImageIds, 
         toggle: toggleImageSelect, 
+        selectRange: selectImageRange,
+        selectAll: selectAllImages,
         clear: clearSelection 
     } = useSelection();
 
@@ -124,6 +127,27 @@ export default function Images() {
         }
     }, [selectionMode, clearSelection, enterSelectionMode]);
 
+    const isAnyModalOpen =
+        modals.selectedImageIndex !== null ||
+        modals.editingImage !== null ||
+        modals.croppingImage !== null ||
+        modals.wallpaperImage !== null ||
+        modals.isAddToPlaylistOpen ||
+        modals.isBulkEditOpen ||
+        modals.isTransferOpen;
+
+    const { focusedId, handleItemClick } = useGridKeyboardSelection({
+        items: allImages,
+        columnCount,
+        selectionMode,
+        onToggle: toggleImageSelect,
+        onSelectRange: selectImageRange,
+        onSelectAll: selectAllImages,
+        onClear: clearSelection,
+        onOpenItem: modals.handleImageClick,
+        enabled: !isAnyModalOpen && allImages.length > 0,
+    });
+
     return (
         <Container fluid px="xl">
             <AggregatedVaultBanner
@@ -185,6 +209,11 @@ export default function Images() {
                     mode: selectionMode,
                     selectedIds: selectedImageIds,
                     onToggle: toggleImageSelect,
+                    onSelectRange: selectImageRange,
+                    onSelectAll: selectAllImages,
+                    onClear: clearSelection,
+                    focusedId,
+                    onItemClick: handleItemClick,
                 }}
                 status={{
                     isLoading,

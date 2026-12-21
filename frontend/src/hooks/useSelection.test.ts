@@ -123,5 +123,63 @@ describe('useSelection hook', () => {
         expect(result.current.selectionMode).toBe(true);
         expect(result.current.selectedIds.size).toBe(1);
         expect(result.current.selectedIds.has('item-a')).toBe(true);
+        expect(result.current.anchorId).toBe('item-a');
+    });
+
+    it('selects an inclusive forward range from the anchor via selectRange', () => {
+        const { result } = renderHook(() => useSelection<number>());
+        const ids = [10, 20, 30, 40, 50];
+
+        act(() => {
+            result.current.toggle(20);
+        });
+        act(() => {
+            result.current.selectRange(ids, 40);
+        });
+
+        expect(result.current.selectionMode).toBe(true);
+        expect(Array.from(result.current.selectedIds).sort((a, b) => a - b)).toEqual([20, 30, 40]);
+        expect(result.current.anchorId).toBe(20);
+    });
+
+    it('selects an inclusive backward range from the anchor via selectRange', () => {
+        const { result } = renderHook(() => useSelection<number>());
+        const ids = [10, 20, 30, 40, 50];
+
+        act(() => {
+            result.current.startSelectionWith(40);
+        });
+        act(() => {
+            result.current.selectRange(ids, 20);
+        });
+
+        expect(Array.from(result.current.selectedIds).sort((a, b) => a - b)).toEqual([20, 30, 40]);
+    });
+
+    it('falls back to selecting only the target when no anchor exists', () => {
+        const { result } = renderHook(() => useSelection<number>());
+        const ids = [10, 20, 30];
+
+        act(() => {
+            result.current.selectRange(ids, 20);
+        });
+
+        expect(result.current.selectionMode).toBe(true);
+        expect(Array.from(result.current.selectedIds)).toEqual([20]);
+        expect(result.current.anchorId).toBe(20);
+    });
+
+    it('resets anchorId on clear and exitSelectionMode', () => {
+        const { result } = renderHook(() => useSelection<number>());
+
+        act(() => {
+            result.current.toggle(5);
+        });
+        expect(result.current.anchorId).toBe(5);
+
+        act(() => {
+            result.current.clear();
+        });
+        expect(result.current.anchorId).toBeNull();
     });
 });

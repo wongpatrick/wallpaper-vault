@@ -3,7 +3,7 @@
  * Module: Floating Selection Bar
  * Description: Reusable component to show a floating bar for bulk actions when items are selected.
  */
-import { Paper, Group, ActionIcon, Text, Transition } from '@mantine/core';
+import { Paper, Group, ActionIcon, Text, Transition, Tooltip } from '@mantine/core';
 import { IconX } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 
@@ -48,9 +48,17 @@ export function FloatingSelectionBar({
                 >
                     <Group justify="space-between" wrap="nowrap" gap="xl">
                         <Group gap="sm">
-                            <ActionIcon variant="subtle" color="gray" onClick={onClear} radius="xl">
-                                <IconX size={18} />
-                            </ActionIcon>
+                            <Tooltip label="Clear selection (Esc)" position="top" withArrow>
+                                <ActionIcon
+                                    variant="subtle"
+                                    color="gray"
+                                    onClick={onClear}
+                                    radius="xl"
+                                    aria-label="Clear selection"
+                                >
+                                    <IconX size={18} />
+                                </ActionIcon>
+                            </Tooltip>
                             <Text fw={600} size="sm">
                                 {selectedCount} {itemLabel} selected
                             </Text>

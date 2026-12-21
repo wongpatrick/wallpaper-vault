@@ -3,7 +3,7 @@
  * Module: Gallery Header Component
  * Description: Renders the title, subtitle, and selection mode toggle button for the images gallery page.
  */
-import { Title, Text, Group, Button, Stack } from '@mantine/core';
+import { Title, Text, Group, Button, Stack, Tooltip } from '@mantine/core';
 import { IconCheck } from '@tabler/icons-react';
 
 const ICON_SIZE = 16;
@@ -23,14 +23,20 @@ export function GalleryHeader({
                 <Title order={1} fw={800} style={{ letterSpacing: '-1px' }}>🖼️ Individual Wallpapers</Title>
                 <Text c="dimmed" size="lg">Continuous stream of your entire library.</Text>
             </Stack>
-            <Button 
-                variant={selectionMode ? 'filled' : 'light'} 
-                color={selectionMode ? 'blue' : 'gray'}
-                leftSection={selectionMode ? <IconCheck size={ICON_SIZE} /> : null}
-                onClick={onToggleSelectionMode}
+            <Tooltip
+                label="Shift+Click range · Ctrl/Cmd+Click toggle · Ctrl/Cmd+A all · Arrows/Space · Esc clear"
+                position="bottom-end"
+                withArrow
             >
-                {selectionMode ? 'Finish Selecting' : 'Select Items'}
-            </Button>
+                <Button 
+                    variant={selectionMode ? 'filled' : 'light'} 
+                    color={selectionMode ? 'blue' : 'gray'}
+                    leftSection={selectionMode ? <IconCheck size={ICON_SIZE} /> : null}
+                    onClick={onToggleSelectionMode}
+                >
+                    {selectionMode ? 'Finish Selecting' : 'Select Items'}
+                </Button>
+            </Tooltip>
         </Group>
     );
 }
