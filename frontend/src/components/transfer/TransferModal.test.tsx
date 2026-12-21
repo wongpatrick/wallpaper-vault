@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '../../test/test-utils';
 import { TransferModal } from './TransferModal';
+import { TRANSFER_MODE_STORAGE_KEY } from '../../hooks/useTransfer';
 import { AXIOS_INSTANCE } from '../../api/axios-instance';
 import type { VaultEntry } from '../../types/electron';
 
@@ -51,6 +52,7 @@ vi.mock('../../api/generated/library-paths/library-paths', () => ({
 describe('TransferModal', () => {
     beforeEach(() => {
         vi.restoreAllMocks();
+        localStorage.clear();
     });
 
     it('renders modal title for set transfer and shows destination selector', () => {
@@ -164,5 +166,48 @@ describe('TransferModal', () => {
         expect(await screen.findByText(/Matching Set Detected/i)).toBeInTheDocument();
         expect(screen.getByText(/Skip duplicate images \(by pHash\)/i)).toBeInTheDocument();
         expect(screen.getByText(/\+1 New Creator\(s\)/i)).toBeInTheDocument();
+    });
+
+    it('caches selected transfer mode in localStorage and restores it on next open', async () => {
+        const { unmount } = render(
+            <TransferModal
+                opened={true}
+                onClose={vi.fn()}
+                setId={42}
+                setTitle="Cyberpunk Collection"
+                sourceLibraryPathId={1}
+            />
+        );
+
+        // Select a remote vault so the transfer mode toggle is rendered
+        const selectInput = screen.getByPlaceholderText(
+            'Select a connected vault or local library path...'
+        );
+        fireEvent.click(selectInput);
+        fireEvent.click(await screen.findByText('NAS Vault'));
+
+        const moveRadio = await screen.findByRole('radio', { name: /Move/i });
+        fireEvent.click(moveRadio);
+        expect(localStorage.getItem(TRANSFER_MODE_STORAGE_KEY)).toBe('move');
+
+        unmount();
+
+        // Re-render modal fresh; should default to cached 'move' mode
+        render(
+            <TransferModal
+                opened={true}
+                onClose={vi.fn()}
+                setId={42}
+                setTitle="Cyberpunk Collection"
+                sourceLibraryPathId={1}
+            />
+        );
+        const selectInput2 = screen.getByPlaceholderText(
+            'Select a connected vault or local library path...'
+        );
+        fireEvent.click(selectInput2);
+        fireEvent.click(await screen.findByText('NAS Vault'));
+
+        expect(await screen.findByRole('radio', { name: /Move/i })).toBeChecked();
     });
 });

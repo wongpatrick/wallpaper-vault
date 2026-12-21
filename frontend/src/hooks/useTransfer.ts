@@ -14,6 +14,27 @@ import type { VaultEntry } from '../types/electron';
 import type { Set as SetModel, SetPage } from '../api/model';
 
 const DESTINATION_SETS_LIMIT = 500;
+export const TRANSFER_MODE_STORAGE_KEY = 'wallpaper_vault_transfer_mode';
+
+function readCachedTransferMode(): TransferMode {
+    try {
+        const stored = localStorage.getItem(TRANSFER_MODE_STORAGE_KEY);
+        if (stored === 'copy' || stored === 'move') {
+            return stored;
+        }
+    } catch {
+        // ignore storage errors
+    }
+    return 'copy';
+}
+
+function writeCachedTransferMode(nextMode: TransferMode): void {
+    try {
+        localStorage.setItem(TRANSFER_MODE_STORAGE_KEY, nextMode);
+    } catch {
+        // ignore storage errors
+    }
+}
 
 export type TransferDestinationType = 'vault' | 'library_path';
 export type TransferMode = 'copy' | 'move';
@@ -167,7 +188,7 @@ export function useTransfer({
     const effectiveSourceVault = sourceVault || activeVault;
 
     const [selectedDestination, setSelectedDestination] = useState<string | null>(null);
-    const [mode, setModeState] = useState<TransferMode>('copy');
+    const [mode, setModeState] = useState<TransferMode>(readCachedTransferMode);
     const [stage, setStage] = useState<TransferStage>('select');
     const [packages, setPackages] = useState<SetTransferPackage[]>([]);
     const [preflightResult, setPreflightResult] = useState<TransferPreflightResult | null>(null);
@@ -225,6 +246,7 @@ export function useTransfer({
 
     const setMode = useCallback((nextMode: TransferMode) => {
         setModeState(nextMode);
+        writeCachedTransferMode(nextMode);
     }, []);
 
     const handleSelectDestination = useCallback((val: string | null) => {
@@ -286,7 +308,7 @@ export function useTransfer({
 
     const reset = useCallback(() => {
         setSelectedDestination(null);
-        setModeState('copy');
+        setModeState(readCachedTransferMode());
         setStage('select');
         setPackages([]);
         setPreflightResult(null);
