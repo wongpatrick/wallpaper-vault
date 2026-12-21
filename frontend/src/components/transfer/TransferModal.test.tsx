@@ -210,4 +210,90 @@ describe('TransferModal', () => {
 
         expect(await screen.findByRole('radio', { name: /Move/i })).toBeChecked();
     });
+
+    it('supports bulk set transfer with multiple setIds', async () => {
+        const FIRST_SET_ID = 10;
+        const SECOND_SET_ID = 20;
+        const getSpy = vi.spyOn(AXIOS_INSTANCE, 'get')
+            .mockResolvedValueOnce({
+                data: {
+                    source_set_id: FIRST_SET_ID,
+                    title: 'Set One',
+                    creators: [],
+                    tags: [],
+                    characters: [],
+                    images: [{ id: 1, filename: 'a.jpg', tags: [], characters: [] }],
+                },
+            })
+            .mockResolvedValueOnce({
+                data: {
+                    source_set_id: SECOND_SET_ID,
+                    title: 'Set Two',
+                    creators: [],
+                    tags: [],
+                    characters: [],
+                    images: [{ id: 2, filename: 'b.jpg', tags: [], characters: [] }],
+                },
+            });
+
+        const postSpy = vi.spyOn(AXIOS_INSTANCE, 'post').mockResolvedValueOnce({
+            data: {
+                transfer_session_id: 'bulk-session-1',
+                set_collisions: [],
+                image_collisions: [],
+                taxonomy: {
+                    existing_creators: [],
+                    missing_creators: [],
+                    existing_franchises: [],
+                    missing_franchises: [],
+                    existing_characters: [],
+                    missing_characters: [],
+                    existing_tags: [],
+                    missing_tags: [],
+                },
+            },
+        });
+
+        render(
+            <TransferModal
+                opened={true}
+                onClose={vi.fn()}
+                setIds={[FIRST_SET_ID, SECOND_SET_ID]}
+            />
+        );
+
+        expect(screen.getByText('Transfer 2 Sets')).toBeInTheDocument();
+
+        const selectInput = screen.getByPlaceholderText(
+            'Select a connected vault or local library path...'
+        );
+        fireEvent.click(selectInput);
+        fireEvent.click(await screen.findByText('NAS Vault'));
+
+        const continueBtn = await screen.findByRole('button', {
+            name: /Check Collisions & Continue/i,
+        });
+        fireEvent.click(continueBtn);
+
+        await waitFor(() => {
+            expect(getSpy).toHaveBeenCalledWith(
+                'http://127.0.0.1:8000/api/vault/transfer/export/set/10',
+                expect.any(Object)
+            );
+            expect(getSpy).toHaveBeenCalledWith(
+                'http://127.0.0.1:8000/api/vault/transfer/export/set/20',
+                expect.any(Object)
+            );
+            expect(postSpy).toHaveBeenCalledWith(
+                'http://192.168.1.50:8000/api/vault/transfer/preflight',
+                expect.objectContaining({
+                    packages: expect.arrayContaining([
+                        expect.objectContaining({ source_set_id: 10 }),
+                        expect.objectContaining({ source_set_id: 20 }),
+                    ]),
+                }),
+                expect.any(Object)
+            );
+        });
+    });
 });
