@@ -9,6 +9,7 @@ from app.models.set import Set
 from app.schemas.library_path import LibraryPathCreate, LibraryPathUpdate
 from app.schemas.settings import SettingUpdate
 from app.crud.settings import update_setting
+from app.core.vault_utils import resolve_storage_path, to_storage_path
 import structlog
 
 logger = structlog.get_logger(__name__)
@@ -19,8 +20,8 @@ async def get_library_path(db: AsyncSession, path_id: int) -> Optional[LibraryPa
     return result.scalars().first()
 
 async def get_library_path_by_path(db: AsyncSession, path: str) -> Optional[LibraryPath]:
-    """Retrieve a library path by its exact folder path."""
-    normalized = path.strip().replace('\\', '/')
+    """Retrieve a library path by its stored path (normalizing relative to VAULT_DIR when active)."""
+    normalized = to_storage_path(path)
     result = await db.execute(select(LibraryPath).where(LibraryPath.path == normalized))
     return result.scalars().first()
 
@@ -57,7 +58,8 @@ async def list_library_paths(db: AsyncSession) -> tuple[list[dict], int]:
         lp: LibraryPath = row.LibraryPath
         items.append({
             "id": lp.id,
-            "path": lp.path,
+            "path": resolve_storage_path(lp.path).as_posix(),
+            "stored_path": lp.path,
             "label": lp.label,
             "is_default": lp.is_default,
             "created_at": str(lp.created_at) if lp.created_at else None,
@@ -68,7 +70,7 @@ async def list_library_paths(db: AsyncSession) -> tuple[list[dict], int]:
 
 async def create_library_path(db: AsyncSession, path_in: LibraryPathCreate) -> LibraryPath:
     """Create a new library storage path. If marked default or if it is the first path, sets is_default."""
-    normalized_path = path_in.path.strip().replace('\\', '/')
+    normalized_path = to_storage_path(path_in.path)
     
     # Check if there are existing paths
     count_res = await db.execute(select(func.count(LibraryPath.id)))

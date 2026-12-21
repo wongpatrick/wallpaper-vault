@@ -15,7 +15,7 @@ from app.models.image import Image
 from app.schemas.image import ImageCreate, ImageBulkMove, ImageCropRequest, ImageBulkUpdate
 from app.crud import image as crud_image
 from app.core.exceptions import ResourceNotFoundError, DuplicateResourceError
-from app.core.constants import THUMBNAIL_SIZES, THUMBS_DIR
+from app.core.constants import THUMBNAIL_SIZES, get_thumbs_dir
 from app.core.image_analysis import calculate_dominant_color, calculate_phash
 from app.core.aspect_ratio import get_aspect_ratio_labels, parse_ratio
 from app.core.crop import load_image
@@ -25,7 +25,7 @@ logger = structlog.get_logger(__name__)
 
 def delete_image_thumbnails(image_id: int) -> None:
     """Deletes all cached thumbnail sizes for the given image ID."""
-    thumbs_dir = THUMBS_DIR
+    thumbs_dir = get_thumbs_dir()
     for size in THUMBNAIL_SIZES:
         thumb_file = thumbs_dir / f"{image_id}_{size}.jpg"
         if thumb_file.exists():

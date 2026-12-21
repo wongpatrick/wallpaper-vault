@@ -67,5 +67,9 @@ contextBridge.exposeInMainWorld('electron', {
     updateVault: (id: string, updates: Record<string, unknown>) => ipcRenderer.invoke('update-vault', id, updates),
     removeVault: (id: string) => ipcRenderer.invoke('remove-vault', id),
     testVaultConnection: (url: string, apiKey?: string) => ipcRenderer.invoke('test-vault-connection', url, apiKey),
+    pickVaultFolder: () => ipcRenderer.invoke('dialog:pick-vault-folder'),
+    createLocalVault: (payload: { label: string; dir: string }) => ipcRenderer.invoke('vault:create-local', payload),
+    openLocalVault: (payload: { dir: string }) => ipcRenderer.invoke('vault:open-local', payload),
+    retryLocalVault: (id: string) => ipcRenderer.invoke('vault:retry-local', id),
     platform: process.platform,
 })

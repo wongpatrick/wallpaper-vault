@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.constants import THUMBS_DIR
+from app.core.constants import get_thumbs_dir
 from app.db.session import get_db
 from app.models.image import Image
 
@@ -37,7 +37,7 @@ class ThumbSize(str, Enum):
 def _generate_thumbnail_file(original_path: Path, thumb_path: Path, target_width: int) -> bool:
     """Generate and write thumbnail to disk synchronously."""
     try:
-        THUMBS_DIR.mkdir(parents=True, exist_ok=True)
+        get_thumbs_dir().mkdir(parents=True, exist_ok=True)
         import numpy as np
 
         with open(original_path, "rb") as f:
@@ -74,7 +74,7 @@ async def get_image_thumbnail(
     """
     # 1. Check for a cached thumbnail first to bypass DB lookup entirely
     thumb_filename = f"{image_id}_{size.value}.jpg"
-    thumb_path = THUMBS_DIR / thumb_filename
+    thumb_path = get_thumbs_dir() / thumb_filename
 
     if thumb_path.exists():
         return FileResponse(

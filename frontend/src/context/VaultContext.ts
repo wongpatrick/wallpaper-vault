@@ -13,6 +13,7 @@ export interface VaultStateContextType {
     activeVault: VaultEntry;
     isAggregated: boolean;
     isLoading: boolean;
+    supportsLocalVaults: boolean;
 }
 
 export interface VaultActionsContextType {
@@ -23,6 +24,10 @@ export interface VaultActionsContextType {
     testConnection: (url: string, apiKey?: string) => Promise<TestConnectionResult>;
     refreshHealth: () => Promise<void>;
     setAggregated: (aggregated: boolean) => void;
+    pickVaultFolder: () => Promise<string | null>;
+    createLocalVault: (payload: { label: string; dir: string }) => Promise<VaultEntry>;
+    openLocalVault: (payload: { dir: string }) => Promise<VaultEntry>;
+    retryLocalVault: (id: string) => Promise<VaultEntry>;
 }
 
 export type VaultContextType = VaultStateContextType & VaultActionsContextType;

@@ -20,6 +20,7 @@ from app.core.crop import load_image
 from app.core.aspect_ratio import get_aspect_ratio_labels
 from app.core.image_analysis import calculate_dominant_color
 from app.core.parsing import parse_set_folder_name
+from app.core.vault_utils import resolve_storage_path
 import structlog
 
 logger = structlog.get_logger(__name__)
@@ -51,7 +52,7 @@ async def _scan_library_path_impl(db: AsyncSession, library_path_id: int, task_i
             )
             return
 
-        root_path = Path(lp.path)
+        root_path = resolve_storage_path(lp.path)
         if not root_path.exists() or not root_path.is_dir():
             await tasks.update_task(
                 db, task_id, status=TaskStatus.ERROR, error_message=f"Directory does not exist: {lp.path}"
@@ -65,6 +66,8 @@ async def _scan_library_path_impl(db: AsyncSession, library_path_id: int, task_i
         # Discover all directories with image files
         candidate_dirs = []
         for dirpath, dirnames, filenames in os.walk(root_path):
+            # Never scan internal vault metadata directory
+            dirnames[:] = [d for d in dirnames if d != ".wallpaper-vault"]
             # Count image files
             img_files = [f for f in filenames if Path(f).suffix.lower() in IMAGE_EXTENSIONS]
             if img_files:

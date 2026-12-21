@@ -30,6 +30,7 @@ export interface BackendStatusInfo {
 export interface AppContext {
     getMainWindow: () => BrowserWindow | null;
     getBackendPort: () => number;
+    getLocalVaultPort?: (id: string) => number | undefined;
     isQuitting: () => boolean;
     setQuitting: (v: boolean) => void;
     logToCombined: (msg: string) => Promise<void>;

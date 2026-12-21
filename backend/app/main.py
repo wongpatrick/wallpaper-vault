@@ -13,6 +13,12 @@ from app.api.deps import verify_api_key
 from app.core.tasks import cleanup_zombie_tasks
 from app.core.logging import setup_logging
 from app.core.config import settings
+from app.core.vault_lock import (
+    LOCK_CONFLICT_EXIT_CODE,
+    VaultLockError,
+    acquire_vault_lock,
+    release_vault_lock,
+)
 from app.core.demo_middleware import DemoSandboxMiddleware
 from app.core.rate_limit import limiter
 import structlog
@@ -33,26 +39,72 @@ async def lifespan(app: FastAPI):
             "Ensure this instance is protected if deployed on a network or NAS setup."
         )
 
-    # Ensure all tables and migrations are updated in the database
-    from app.db.session import engine, run_startup_migrations
-    from app.models.base import Base
-    import app.models  # noqa: F401
-    async with engine.begin() as conn:
-        await conn.run_sync(run_startup_migrations)
-        await conn.run_sync(Base.metadata.create_all)
-
-    await cleanup_zombie_tasks()
-    
-    # Clean up temporary imports folder
-    import shutil
-    temp_dir = Path(__file__).resolve().parent.parent / "temp_imports"
-    if temp_dir.exists():
+    lock_acquired = False
+    if settings.vault_root is not None:
+        settings.data_dir.mkdir(parents=True, exist_ok=True)
+        settings.thumbs_dir.mkdir(parents=True, exist_ok=True)
+        settings.logs_dir.mkdir(parents=True, exist_ok=True)
         try:
-            shutil.rmtree(temp_dir)
-            logger.info("Cleaned up temporary imports directory")
-        except Exception as e:
-            logger.error("Failed to clean up temporary imports directory", error=str(e))
-    yield
+            acquire_vault_lock(settings.lock_file_path)
+            lock_acquired = True
+        except VaultLockError as e:
+            logger.error("Failed to acquire vault lock", error=str(e), lock_path=str(settings.lock_file_path))
+            raise SystemExit(LOCK_CONFLICT_EXIT_CODE) from e
+
+    try:
+        # Ensure all tables and migrations are updated in the database
+        from app.db.session import SessionLocal, engine, run_startup_migrations
+        from app.models.base import Base
+        import app.models  # noqa: F401
+        async with engine.begin() as conn:
+            await conn.run_sync(run_startup_migrations)
+            await conn.run_sync(Base.metadata.create_all)
+
+        # Bootstrap self-contained vault defaults when VAULT_DIR is set
+        if settings.vault_root is not None:
+            from sqlalchemy import func, select
+            from app.crud.settings import get_setting, update_setting
+            from app.models.library_path import LibraryPath
+            from app.schemas.settings import SettingUpdate
+
+            async with SessionLocal() as db:
+                lp_count = (await db.execute(select(func.count(LibraryPath.id)))).scalar() or 0
+                if lp_count == 0:
+                    vault_label = (settings.VAULT_NAME or "").strip() or settings.vault_root.name or "Local Vault"
+                    db.add(LibraryPath(path=".", label=vault_label, is_default=True))
+                    await update_setting(
+                        db,
+                        "base_library_path",
+                        SettingUpdate(value=".", description="Default library root path (relative to vault root)"),
+                    )
+                if settings.VAULT_NAME and settings.VAULT_NAME.strip():
+                    existing_name = await get_setting(db, key="vault_name")
+                    if not existing_name or not existing_name.value:
+                        await update_setting(
+                            db,
+                            "vault_name",
+                            SettingUpdate(
+                                value=settings.VAULT_NAME.strip(),
+                                description="Display name for this vault instance",
+                            ),
+                        )
+                await db.commit()
+
+        await cleanup_zombie_tasks()
+
+        # Clean up temporary imports folder (isolated per vault when VAULT_DIR is set)
+        import shutil
+        temp_dir = settings.temp_imports_dir
+        if temp_dir.exists():
+            try:
+                shutil.rmtree(temp_dir)
+                logger.info("Cleaned up temporary imports directory", path=str(temp_dir))
+            except Exception as e:
+                logger.error("Failed to clean up temporary imports directory", error=str(e), path=str(temp_dir))
+        yield
+    finally:
+        if lock_acquired:
+            release_vault_lock(settings.lock_file_path)
 
 app = FastAPI(lifespan=lifespan)
 

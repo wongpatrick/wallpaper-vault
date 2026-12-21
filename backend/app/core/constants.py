@@ -3,8 +3,14 @@ Shared application constants and magic values.
 """
 
 from pathlib import Path
+from app.core.config import settings
 
 THUMBS_DIR: Path = Path(__file__).resolve().parent.parent.parent / "db" / "thumbs"
+
+
+def get_thumbs_dir() -> Path:
+    """Return the active thumbnail cache directory (derived from settings/VAULT_DIR)."""
+    return settings.thumbs_dir
 
 THUMBNAIL_SIZES: tuple[str, ...] = ("sm", "md", "lg")
 

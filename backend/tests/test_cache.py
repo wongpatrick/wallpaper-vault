@@ -89,7 +89,7 @@ def test_clear_ai_models_cache(tmp_path: Path):
 
 
 def test_thumbnail_cache_stats_and_clear(tmp_path: Path):
-    with patch("app.services.cache_service.THUMBS_DIR", tmp_path):
+    with patch("app.services.cache_service.get_thumbs_dir", return_value=tmp_path):
         # Empty
         stats = get_thumbnail_cache_stats()
         assert stats.file_count == 0
@@ -111,7 +111,7 @@ def test_thumbnail_cache_stats_and_clear(tmp_path: Path):
 
 def test_get_all_cache_stats(tmp_path: Path):
     with patch("app.services.cache_service.get_app_models_dir", return_value=tmp_path / "models"), \
-         patch("app.services.cache_service.THUMBS_DIR", tmp_path / "thumbs"):
+         patch("app.services.cache_service.get_thumbs_dir", return_value=tmp_path / "thumbs"):
         stats = get_all_cache_stats()
         assert stats.ai_models.total_bytes == 0
         assert stats.thumbnails.total_bytes == 0
@@ -121,7 +121,7 @@ def test_get_all_cache_stats(tmp_path: Path):
 async def test_cache_api_endpoints(client: AsyncClient, tmp_path: Path):
     # GET /api/settings/cache
     with patch("app.services.cache_service.get_app_models_dir", return_value=tmp_path / "models"), \
-         patch("app.services.cache_service.THUMBS_DIR", tmp_path / "thumbs"):
+         patch("app.services.cache_service.get_thumbs_dir", return_value=tmp_path / "thumbs"):
         resp = await client.get("/api/settings/cache")
         assert resp.status_code == 200
         data = resp.json()
@@ -155,7 +155,7 @@ async def test_cache_api_endpoints(client: AsyncClient, tmp_path: Path):
         assert "freed_bytes" in resp.json()
 
     # DELETE /api/settings/cache/thumbnails
-    with patch("app.services.cache_service.THUMBS_DIR", tmp_path / "thumbs"):
+    with patch("app.services.cache_service.get_thumbs_dir", return_value=tmp_path / "thumbs"):
         resp = await client.delete("/api/settings/cache/thumbnails")
         assert resp.status_code == 200
         assert "freed_bytes" in resp.json()

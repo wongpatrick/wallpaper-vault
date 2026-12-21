@@ -19,13 +19,19 @@ export interface MonitorInfo {
     bounds: { width: number; height: number; x: number; y: number; };
 }
 
+export type VaultKind = 'main' | 'local' | 'remote';
+export type VaultStatus = 'online' | 'offline' | 'unauthorized' | 'folder-missing' | 'starting' | 'error';
+
 export interface VaultEntry {
     id: string;
     label: string;
     url: string;
     apiKey?: string;
     isLocal: boolean;
-    status?: 'online' | 'offline' | 'unauthorized';
+    kind?: VaultKind;
+    vaultDir?: string;
+    status?: VaultStatus;
+    statusDetail?: string;
     lastSeen?: string;
     vaultId?: string;
     vaultName?: string;
@@ -92,6 +98,10 @@ export interface ElectronVaultAPI {
     updateVault: (id: string, updates: Partial<{ label: string; url: string; apiKey: string }>) => Promise<VaultEntry>;
     removeVault: (id: string) => Promise<VaultRegistryData>;
     testVaultConnection: (url: string, apiKey?: string) => Promise<TestConnectionResult>;
+    pickVaultFolder: () => Promise<string | null>;
+    createLocalVault: (payload: { label: string; dir: string }) => Promise<VaultEntry>;
+    openLocalVault: (payload: { dir: string }) => Promise<VaultEntry>;
+    retryLocalVault: (id: string) => Promise<VaultEntry>;
     onVaultRegistryUpdated: (callback: (data: VaultRegistryData) => void) => () => void;
 }
 

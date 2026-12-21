@@ -12,6 +12,7 @@ export const DEFAULT_LOCAL_VAULT: VaultEntry = {
     url: API_BASE_URL,
     apiKey: '',
     isLocal: true,
+    kind: 'main',
     status: 'online'
 };
 
@@ -74,4 +75,38 @@ export interface VaultStorageAdapter {
      * Returns an unsubscribe callback.
      */
     subscribeToUpdates?(callback: (registry: VaultRegistryData) => void): () => void;
+
+    /**
+     * Whether this platform supports creating/opening managed self-contained local vaults.
+     */
+    supportsLocalVaults?: boolean;
+
+    /**
+     * Opens a native folder picker for local vault creation/opening.
+     */
+    pickVaultFolder?(): Promise<string | null>;
+
+    /**
+     * Creates a new self-contained local vault in an empty folder.
+     */
+    createLocalVault?(
+        payload: { label: string; dir: string },
+        registry: VaultRegistryData
+    ): Promise<{ vault: VaultEntry; registry: VaultRegistryData }>;
+
+    /**
+     * Opens an existing self-contained local vault folder.
+     */
+    openLocalVault?(
+        payload: { dir: string },
+        registry: VaultRegistryData
+    ): Promise<{ vault: VaultEntry; registry: VaultRegistryData }>;
+
+    /**
+     * Retries starting a missing or errored local vault.
+     */
+    retryLocalVault?(
+        id: string,
+        registry: VaultRegistryData
+    ): Promise<{ vault: VaultEntry; registry: VaultRegistryData }>;
 }

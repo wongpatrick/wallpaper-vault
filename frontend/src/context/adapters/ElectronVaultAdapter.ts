@@ -82,6 +82,48 @@ export class ElectronVaultAdapter implements VaultStorageAdapter {
         return registry;
     }
 
+    supportsLocalVaults = true;
+
+    async pickVaultFolder(): Promise<string | null> {
+        return await window.electron.pickVaultFolder();
+    }
+
+    async createLocalVault(
+        payload: { label: string; dir: string },
+        registry: VaultRegistryData
+    ): Promise<{ vault: VaultEntry; registry: VaultRegistryData }> {
+        const vault = await window.electron.createLocalVault(payload);
+        const updated = await window.electron.getVaultRegistry();
+        return {
+            vault,
+            registry: updated && Array.isArray(updated.vaults) ? updated : { ...registry, vaults: [...registry.vaults, vault] }
+        };
+    }
+
+    async openLocalVault(
+        payload: { dir: string },
+        registry: VaultRegistryData
+    ): Promise<{ vault: VaultEntry; registry: VaultRegistryData }> {
+        const vault = await window.electron.openLocalVault(payload);
+        const updated = await window.electron.getVaultRegistry();
+        return {
+            vault,
+            registry: updated && Array.isArray(updated.vaults) ? updated : { ...registry, vaults: [...registry.vaults, vault] }
+        };
+    }
+
+    async retryLocalVault(
+        id: string,
+        registry: VaultRegistryData
+    ): Promise<{ vault: VaultEntry; registry: VaultRegistryData }> {
+        const vault = await window.electron.retryLocalVault(id);
+        const updated = await window.electron.getVaultRegistry();
+        return {
+            vault,
+            registry: updated && Array.isArray(updated.vaults) ? updated : registry
+        };
+    }
+
     subscribeToUpdates(callback: (registry: VaultRegistryData) => void): () => void {
         if (typeof window !== 'undefined' && window.electron?.onVaultRegistryUpdated) {
             return window.electron.onVaultRegistryUpdated(callback);

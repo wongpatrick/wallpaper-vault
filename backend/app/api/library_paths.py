@@ -1,7 +1,6 @@
 """
 API endpoints for managing library storage paths.
 """
-from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +16,7 @@ from app.services.library_scan_service import scan_library_path_background_task
 from app.core import tasks
 from app.core.enums import TaskStatus
 from app.core.rate_limit import limiter
+from app.core.vault_utils import resolve_storage_path
 import structlog
 
 logger = structlog.get_logger(__name__)
@@ -48,7 +48,7 @@ async def create_library_path(
     if not raw_path:
         raise HTTPException(status_code=400, detail="Path cannot be empty.")
 
-    p = Path(raw_path)
+    p = resolve_storage_path(raw_path)
     if not p.exists():
         try:
             p.mkdir(parents=True, exist_ok=True)
@@ -73,7 +73,8 @@ async def create_library_path(
 
     return LibraryPath(
         id=db_obj.id,
-        path=db_obj.path,
+        path=resolve_storage_path(db_obj.path).as_posix(),
+        stored_path=db_obj.path,
         label=db_obj.label,
         is_default=db_obj.is_default,
         created_at=str(db_obj.created_at) if db_obj.created_at else None,
@@ -96,7 +97,8 @@ async def get_library_path(
 
     return LibraryPath(
         id=db_obj.id,
-        path=db_obj.path,
+        path=resolve_storage_path(db_obj.path).as_posix(),
+        stored_path=db_obj.path,
         label=db_obj.label,
         is_default=db_obj.is_default,
         created_at=str(db_obj.created_at) if db_obj.created_at else None,
@@ -121,7 +123,8 @@ async def update_library_path(
 
     return LibraryPath(
         id=db_obj.id,
-        path=db_obj.path,
+        path=resolve_storage_path(db_obj.path).as_posix(),
+        stored_path=db_obj.path,
         label=db_obj.label,
         is_default=db_obj.is_default,
         created_at=str(db_obj.created_at) if db_obj.created_at else None,

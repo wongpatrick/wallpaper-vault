@@ -43,7 +43,7 @@ export function AddVaultModal({ opened, onClose, editingVault, onSaveSuccess }: 
     const [testResult, setTestResult] = useState<TestConnectionResult | null>(null);
 
     const isEditMode = !!editingVault;
-    const isLocal = editingVault?.isLocal || false;
+    const isLocal = Boolean(editingVault?.isLocal || editingVault?.kind === 'main' || editingVault?.kind === 'local');
 
     useEffect(() => {
         if (opened) {
