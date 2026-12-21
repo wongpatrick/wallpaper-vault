@@ -9,6 +9,7 @@ import { IconSearch, IconX } from '@tabler/icons-react';
 import { CharacterAutocompleteInput } from '../ui/CharacterAutocompleteInput';
 import { FranchiseAutocompleteInput } from '../ui/FranchiseAutocompleteInput';
 import { SortControl } from '../ui/SortControl';
+import { isValidRatioInput } from '../../utils/aspectRatio';
 
 export interface GalleryFilterBarProps {
     localSearch: string;
@@ -21,6 +22,10 @@ export interface GalleryFilterBarProps {
     onFranchiseChange: (val: string | null) => void;
     ratingFilter: string;
     onRatingChange: (val: string) => void;
+    orientationFilter: string;
+    onOrientationChange: (val: string) => void;
+    customRatio: string;
+    onCustomRatioChange: (val: string) => void;
 }
 
 export const GalleryFilterBar: React.FC<GalleryFilterBarProps> = ({
@@ -34,7 +39,12 @@ export const GalleryFilterBar: React.FC<GalleryFilterBarProps> = ({
     onFranchiseChange,
     ratingFilter,
     onRatingChange,
+    orientationFilter,
+    onOrientationChange,
+    customRatio,
+    onCustomRatioChange,
 }) => {
+    const isCustomRatioInvalid = Boolean(customRatio.trim()) && !isValidRatioInput(customRatio);
     return (
         <Group align="flex-end" style={{ flexWrap: 'wrap', gap: 'var(--mantine-spacing-md)' }}>
             <Stack gap={4} style={{ flex: 1, minWidth: 220, maxWidth: 400 }}>
@@ -107,6 +117,39 @@ export const GalleryFilterBar: React.FC<GalleryFilterBarProps> = ({
                         { label: 'Explicit', value: 'explicit' },
                     ]}
                 />
+            </Stack>
+            <Stack gap={4}>
+                <Text size="xs" fw={700} c="dimmed" ml={4}>Filter by Orientation</Text>
+                <Group gap="xs" align="center" wrap="nowrap">
+                    <SegmentedControl
+                        value={orientationFilter}
+                        onChange={onOrientationChange}
+                        radius="md"
+                        size="sm"
+                        style={{ height: 36 }}
+                        data={[
+                            { label: 'All', value: 'all' },
+                            { label: 'Landscape', value: 'landscape' },
+                            { label: 'Portrait', value: 'portrait' },
+                            { label: 'Square', value: 'square' },
+                            { label: 'Custom', value: 'custom' },
+                        ]}
+                    />
+                    {orientationFilter === 'custom' && (
+                        <TextInput
+                            placeholder="16:9"
+                            aria-label="Custom aspect ratio"
+                            radius="md"
+                            size="sm"
+                            w={100}
+                            value={customRatio}
+                            onChange={(e) => onCustomRatioChange(e.currentTarget.value)}
+                            error={isCustomRatioInvalid ? 'Invalid ratio' : undefined}
+                            styles={{ error: { position: 'absolute', bottom: -16, whiteSpace: 'nowrap' } }}
+                            style={{ position: 'relative' }}
+                        />
+                    )}
+                </Group>
             </Stack>
             <SortControl 
                 options={[

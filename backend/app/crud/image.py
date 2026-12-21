@@ -15,8 +15,48 @@ import structlog
 
 from app.core.constants import PRESET_SWATCHES
 from app.core.color_utils import matches_color as _matches_color, resolve_target_color_bucket
+from app.core.aspect_ratio import ASPECT_RATIO_TOLERANCE, parse_positive_ratio
 
 logger = structlog.get_logger(__name__)
+
+
+def _apply_orientation_filter(
+    query,
+    orientation: Optional[str] = None,
+    aspect_ratio: Optional[str] = None,
+):
+    """Applies orientation and/or custom aspect ratio filtering to an Image query."""
+    norm_orientation = orientation.strip().lower() if orientation else None
+
+    if norm_orientation == "landscape":
+        query = query.filter(Image.width > Image.height)
+    elif norm_orientation == "portrait":
+        query = query.filter(Image.width < Image.height)
+    elif norm_orientation == "square":
+        query = query.filter(Image.width == Image.height)
+    elif aspect_ratio:
+        target = parse_positive_ratio(aspect_ratio)
+        if target is not None:
+            min_ratio = target * (1.0 - ASPECT_RATIO_TOLERANCE)
+            max_ratio = target * (1.0 + ASPECT_RATIO_TOLERANCE)
+            query = query.filter(
+                Image.aspect_ratio.is_not(None),
+                Image.aspect_ratio >= min_ratio,
+                Image.aspect_ratio <= max_ratio,
+            )
+
+    if aspect_ratio and norm_orientation not in (None, "custom"):
+        target = parse_positive_ratio(aspect_ratio)
+        if target is not None:
+            min_ratio = target * (1.0 - ASPECT_RATIO_TOLERANCE)
+            max_ratio = target * (1.0 + ASPECT_RATIO_TOLERANCE)
+            query = query.filter(
+                Image.aspect_ratio.is_not(None),
+                Image.aspect_ratio >= min_ratio,
+                Image.aspect_ratio <= max_ratio,
+            )
+
+    return query
 
 async def get_random_image(
     db: AsyncSession, 
@@ -68,11 +108,7 @@ async def get_random_image(
         }
         query = query.filter(Image.aspect_ratio_label.in_(variations))
         
-    if orientation:
-        if orientation == "landscape":
-            query = query.filter(Image.width > Image.height)
-        elif orientation == "portrait":
-            query = query.filter(Image.width < Image.height)
+    query = _apply_orientation_filter(query, orientation=orientation)
         
     if min_width:
         query = query.filter(Image.width >= min_width)
@@ -407,10 +443,12 @@ async def get_images(
     color_tolerance: int = 30,
     character: Optional[list[str]] = None,
     franchise: Optional[list[str]] = None,
+    orientation: Optional[str] = None,
+    aspect_ratio: Optional[str] = None,
     sort_by: Optional[str] = "created_at",
     sort_dir: Optional[str] = "desc"
 ) -> tuple[List[Image], int]:
-    """Retrieves a paginated list of images, optionally filtered by search terms, rating, character, franchise or tag.
+    """Retrieves a paginated list of images, optionally filtered by search terms, rating, character, franchise, tag, orientation or aspect ratio.
 
     Args:
         db: Database session.
@@ -420,6 +458,8 @@ async def get_images(
         rating: Optional rating to filter by.
         tag: Optional single tag to filter by (matches image or set tags).
         color: Optional color to filter by (e.g. 'red', 'blue', 'white').
+        orientation: Optional orientation filter ('landscape', 'portrait', 'square', 'custom').
+        aspect_ratio: Optional custom aspect ratio string (e.g. '16:9', '21:9', '1.78').
         sort_by: Field to sort by.
         sort_dir: Direction to sort ('asc' or 'desc').
 
@@ -430,6 +470,8 @@ async def get_images(
     
     if rating:
         query = query.filter(Image.rating == rating)
+
+    query = _apply_orientation_filter(query, orientation=orientation, aspect_ratio=aspect_ratio)
 
     if tag or search or character or franchise:
         from app.models.tag import Tag

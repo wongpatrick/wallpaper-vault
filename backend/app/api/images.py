@@ -73,14 +73,16 @@ async def read_images(
     color_tolerance: int = Query(30, description="Tolerance for hue matching in degrees (0-180)"),
     character: Optional[list[str]] = Query(None, description="Filter by character names"),
     franchise: Optional[list[str]] = Query(None, description="Filter by franchise names"),
+    orientation: Optional[str] = Query(None, description="Filter by orientation (landscape, portrait, square, custom)"),
+    aspect_ratio: Optional[str] = Query(None, description="Filter by custom aspect ratio (e.g., 16:9, 21:9, 16/9, 16x9, 1.78)"),
     sort_by: Optional[str] = Query("created_at", description="Sort field (created_at, date_added, file_size, resolution, rating, aspect_ratio, random)"),
     sort_dir: Optional[str] = Query("desc", description="Direction to sort"),
     db: AsyncSession = Depends(get_db)
 ) -> ImagePage:
-    """Retrieve images with pagination, search, character, franchise and color filters."""
+    """Retrieve images with pagination, search, character, franchise, color, orientation and aspect ratio filters."""
     images, total = await crud_image.get_images(
         db, skip=pagination.skip, limit=pagination.limit, search=search, rating=rating, tag=tag, color=color, color_tolerance=color_tolerance,
-        character=character, franchise=franchise, sort_by=sort_by, sort_dir=sort_dir
+        character=character, franchise=franchise, orientation=orientation, aspect_ratio=aspect_ratio, sort_by=sort_by, sort_dir=sort_dir
     )
     items = [map_image_to_context_schema(img) for img in images]
     return ImagePage(items=items, total=total, skip=pagination.skip, limit=pagination.limit)

@@ -64,6 +64,8 @@ export default function Images() {
         limit: PAGE_SIZE,
         search: filters.search || undefined,
         rating: filters.ratingFilter === 'all' ? undefined : filters.ratingFilter,
+        orientation: filters.orientationFilter === 'all' ? undefined : filters.orientationFilter,
+        aspect_ratio: filters.orientationFilter === 'custom' && filters.customRatio ? filters.customRatio : undefined,
         tag: filters.tagFilter,
         color: filters.colorFilter,
         color_tolerance: filters.colorTolerance,
@@ -155,6 +157,10 @@ export default function Images() {
                         onFranchiseChange={filters.handleFranchiseChange}
                         ratingFilter={filters.ratingFilter}
                         onRatingChange={filters.handleRatingChange}
+                        orientationFilter={filters.orientationFilter}
+                        onOrientationChange={filters.handleOrientationChange}
+                        customRatio={filters.localCustomRatio}
+                        onCustomRatioChange={filters.handleCustomRatioChange}
                     />
                 </Tabs.Panel>
                 
