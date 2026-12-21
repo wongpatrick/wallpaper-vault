@@ -16,6 +16,7 @@ class LibraryPathUpdate(BaseModel):
 
 class LibraryPath(LibraryPathBase):
     id: int = Field(..., description="Unique database identifier for the library path.")
+    stored_path: Optional[str] = Field(None, description="Raw stored path (may be relative to VAULT_DIR in self-contained local vaults).")
     created_at: Optional[str] = Field(None, description="Timestamp when the path was added.")
     set_count: int = Field(0, description="Number of sets stored in this library path.")
 

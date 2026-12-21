@@ -5,11 +5,12 @@
  */
 import { useState } from 'react';
 import { Button } from '@mantine/core';
-import { IconGitMerge, IconUserEdit, IconTag, IconTrash } from '@tabler/icons-react';
+import { IconArrowsExchange, IconGitMerge, IconUserEdit, IconTag, IconTrash } from '@tabler/icons-react';
 import { useAppNotifications } from '../../hooks/useAppNotifications';
 import { FloatingSelectionBar } from '../ui/FloatingSelectionBar';
 import { SetBulkEditModal } from './SetBulkEditModal';
 import { MergeSetsModal } from './MergeSetsModal';
+import { TransferModal } from '../transfer/TransferModal';
 import { 
     useBulkUpdateSetsApiSetsBulkUpdatePost, 
     useBulkDeleteSetsApiSetsBulkDeletePost, 
@@ -35,6 +36,7 @@ export function SetBulkOperations({
     const { showNotification } = useAppNotifications();
     const [modalType, setModalType] = useState<'artist' | 'tags' | 'delete' | null>(null);
     const [isMergeModalOpen, setIsMergeModalOpen] = useState(false);
+    const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
 
     const bulkUpdateMutation = useBulkUpdateSetsApiSetsBulkUpdatePost();
     const bulkDeleteMutation = useBulkDeleteSetsApiSetsBulkDeletePost();
@@ -128,6 +130,16 @@ export function SetBulkOperations({
                         Merge
                     </Button>
                 )}
+                <Button
+                    size="xs"
+                    variant="light"
+                    color="blue"
+                    leftSection={<IconArrowsExchange size={14} />}
+                    radius="xl"
+                    onClick={() => setIsTransferModalOpen(true)}
+                >
+                    Transfer
+                </Button>
                 <Button 
                     size="xs" 
                     variant="light" 
@@ -175,6 +187,16 @@ export function SetBulkOperations({
                 selectedSets={selectedSets}
                 onConfirm={handleMergeConfirm}
                 loading={mergeMutation.isPending}
+            />
+
+            <TransferModal
+                opened={isTransferModalOpen}
+                onClose={() => setIsTransferModalOpen(false)}
+                setIds={Array.from(selectedIds)}
+                onSuccess={() => {
+                    clearSelection();
+                    refetch();
+                }}
             />
         </>
     );

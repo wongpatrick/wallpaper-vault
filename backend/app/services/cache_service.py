@@ -14,7 +14,7 @@ from app.schemas.cache import (
     ModelStatusResponse,
     ThumbnailCacheStats,
 )
-from app.core.constants import THUMBS_DIR
+from app.core.constants import get_thumbs_dir
 from app.services.ai_tagging import (
     clear_tagger_instances,
     download_model_files,
@@ -169,14 +169,15 @@ def clear_ai_models_cache() -> ClearCacheResponse:
 
 def get_thumbnail_cache_stats() -> ThumbnailCacheStats:
     """Calculates disk space consumed by cached thumbnail images."""
-    if not THUMBS_DIR.exists() or not THUMBS_DIR.is_dir():
+    thumbs_dir = get_thumbs_dir()
+    if not thumbs_dir.exists() or not thumbs_dir.is_dir():
         return ThumbnailCacheStats(
             total_bytes=0,
             human_size="0 B",
             file_count=0
         )
 
-    files = [f for f in THUMBS_DIR.iterdir() if f.is_file()]
+    files = [f for f in thumbs_dir.iterdir() if f.is_file()]
     total_bytes = sum(f.stat().st_size for f in files)
     return ThumbnailCacheStats(
         total_bytes=total_bytes,
@@ -187,14 +188,15 @@ def get_thumbnail_cache_stats() -> ThumbnailCacheStats:
 
 def clear_thumbnail_cache() -> ClearCacheResponse:
     """Deletes all generated image thumbnails in the cache directory."""
-    if not THUMBS_DIR.exists() or not THUMBS_DIR.is_dir():
+    thumbs_dir = get_thumbs_dir()
+    if not thumbs_dir.exists() or not thumbs_dir.is_dir():
         return ClearCacheResponse(
             freed_bytes=0,
             human_freed_size="0 B",
             message="Thumbnail cache is already empty."
         )
 
-    files = [f for f in THUMBS_DIR.iterdir() if f.is_file()]
+    files = [f for f in thumbs_dir.iterdir() if f.is_file()]
     freed_bytes = sum(f.stat().st_size for f in files)
 
     deleted_count = 0

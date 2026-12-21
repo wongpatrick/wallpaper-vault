@@ -137,7 +137,8 @@ async def test_set_resync_thumbnail_regeneration(client: AsyncClient, temp_vault
     """Test that resyncing a set deletes cached thumbnails if the original image has a newer mtime."""
     import os
     import time
-    from app.api.thumbnails import THUMBS_DIR
+    from app.core.constants import get_thumbs_dir
+    thumbs_dir = get_thumbs_dir()
 
     # Set the base library path
     await client.put("/api/settings/base_library_path", json={"value": str(temp_vault)})
@@ -168,7 +169,7 @@ async def test_set_resync_thumbnail_regeneration(client: AsyncClient, temp_vault
     assert thumb_resp.status_code == 200
     
     # Verify thumbnail cached file exists
-    thumb_file = THUMBS_DIR / f"{img_id}_sm.jpg"
+    thumb_file = thumbs_dir / f"{img_id}_sm.jpg"
     assert thumb_file.exists()
     
     # Set the thumbnail file's mtime to be in the past
@@ -351,7 +352,8 @@ async def test_delete_set_folder_cleanup_on_error_rollback(client: AsyncClient, 
     set_id = resp.json()["id"]
     
     # 2. Add an image and create its thumbnail in cached thumbs directory
-    from app.api.thumbnails import THUMBS_DIR
+    from app.core.constants import get_thumbs_dir
+    thumbs_dir = get_thumbs_dir()
     img = np.zeros((100, 100, 3), dtype=np.uint8)
     img_path = set_dir / "test_image.jpg"
     cv2.imwrite(str(img_path), img)
@@ -362,8 +364,8 @@ async def test_delete_set_folder_cleanup_on_error_rollback(client: AsyncClient, 
     img_id = resync_resp.json()["images"][0]["id"]
     
     # Create cached thumbnail file manually
-    THUMBS_DIR.mkdir(parents=True, exist_ok=True)
-    thumb_file = THUMBS_DIR / f"{img_id}_sm.jpg"
+    thumbs_dir.mkdir(parents=True, exist_ok=True)
+    thumb_file = thumbs_dir / f"{img_id}_sm.jpg"
     with open(thumb_file, "w") as f:
         f.write("thumb data")
     assert thumb_file.exists()
@@ -398,7 +400,8 @@ async def test_delete_set_folder_cleanup_on_error_rollback(client: AsyncClient, 
 @pytest.mark.asyncio
 async def test_delete_set_folder_cleanup_success(client: AsyncClient, temp_vault: Path):
     """Test that deleting a set successfully removes its physical folder and cached thumbnails."""
-    from app.api.thumbnails import THUMBS_DIR
+    from app.core.constants import get_thumbs_dir
+    thumbs_dir = get_thumbs_dir()
 
     set_dir = temp_vault / "cleanup_test_set_ok"
     set_dir.mkdir(exist_ok=True)
@@ -417,8 +420,8 @@ async def test_delete_set_folder_cleanup_success(client: AsyncClient, temp_vault
     assert resync_resp.status_code == 200
     img_id = resync_resp.json()["images"][0]["id"]
     
-    THUMBS_DIR.mkdir(parents=True, exist_ok=True)
-    thumb_file = THUMBS_DIR / f"{img_id}_sm.jpg"
+    thumbs_dir.mkdir(parents=True, exist_ok=True)
+    thumb_file = thumbs_dir / f"{img_id}_sm.jpg"
     with open(thumb_file, "w") as f:
         f.write("thumb data")
     assert thumb_file.exists()
@@ -439,7 +442,8 @@ async def test_delete_set_folder_cleanup_success(client: AsyncClient, temp_vault
 @pytest.mark.asyncio
 async def test_bulk_delete_sets_folder_cleanup_on_error_rollback(client: AsyncClient, temp_vault: Path):
     """Test that bulk deleting sets rolls back DB and preserves thumbnails if one folder is locked."""
-    from app.api.thumbnails import THUMBS_DIR
+    from app.core.constants import get_thumbs_dir
+    thumbs_dir = get_thumbs_dir()
 
     # 1. Create two sets
     set_dir1 = temp_vault / "bulk_cleanup_rb1"
@@ -458,8 +462,8 @@ async def test_bulk_delete_sets_folder_cleanup_on_error_rollback(client: AsyncCl
     resync_resp1 = await client.post(f"/api/sets/{id1}/resync")
     img_id1 = resync_resp1.json()["images"][0]["id"]
     
-    THUMBS_DIR.mkdir(parents=True, exist_ok=True)
-    thumb_file1 = THUMBS_DIR / f"{img_id1}_sm.jpg"
+    thumbs_dir.mkdir(parents=True, exist_ok=True)
+    thumb_file1 = thumbs_dir / f"{img_id1}_sm.jpg"
     with open(thumb_file1, "w") as f:
         f.write("thumb data 1")
 
@@ -468,7 +472,7 @@ async def test_bulk_delete_sets_folder_cleanup_on_error_rollback(client: AsyncCl
     resync_resp2 = await client.post(f"/api/sets/{id2}/resync")
     img_id2 = resync_resp2.json()["images"][0]["id"]
     
-    thumb_file2 = THUMBS_DIR / f"{img_id2}_sm.jpg"
+    thumb_file2 = thumbs_dir / f"{img_id2}_sm.jpg"
     with open(thumb_file2, "w") as f:
         f.write("thumb data 2")
 
@@ -501,7 +505,8 @@ async def test_bulk_delete_sets_folder_cleanup_on_error_rollback(client: AsyncCl
 @pytest.mark.asyncio
 async def test_bulk_delete_sets_folder_cleanup_success(client: AsyncClient, temp_vault: Path):
     """Test that bulk deleting sets removes physical folders and thumbnails successfully."""
-    from app.api.thumbnails import THUMBS_DIR
+    from app.core.constants import get_thumbs_dir
+    thumbs_dir = get_thumbs_dir()
 
     set_dir1 = temp_vault / "bulk_cleanup_ok1"
     set_dir1.mkdir(exist_ok=True)
@@ -517,15 +522,15 @@ async def test_bulk_delete_sets_folder_cleanup_success(client: AsyncClient, temp
     cv2.imwrite(str(set_dir1 / "image1.jpg"), img)
     resync_resp1 = await client.post(f"/api/sets/{id1}/resync")
     img_id1 = resync_resp1.json()["images"][0]["id"]
-    THUMBS_DIR.mkdir(parents=True, exist_ok=True)
-    thumb_file1 = THUMBS_DIR / f"{img_id1}_sm.jpg"
+    thumbs_dir.mkdir(parents=True, exist_ok=True)
+    thumb_file1 = thumbs_dir / f"{img_id1}_sm.jpg"
     with open(thumb_file1, "w") as f:
         f.write("thumb data 1")
 
     cv2.imwrite(str(set_dir2 / "image2.jpg"), img)
     resync_resp2 = await client.post(f"/api/sets/{id2}/resync")
     img_id2 = resync_resp2.json()["images"][0]["id"]
-    thumb_file2 = THUMBS_DIR / f"{img_id2}_sm.jpg"
+    thumb_file2 = thumbs_dir / f"{img_id2}_sm.jpg"
     with open(thumb_file2, "w") as f:
         f.write("thumb data 2")
 

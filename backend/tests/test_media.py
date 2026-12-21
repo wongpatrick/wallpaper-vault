@@ -64,7 +64,7 @@ async def test_delete_image_cleanup_thumbnails(client: AsyncClient, temp_vault):
     import numpy as np
     import cv2
     from pathlib import Path
-    from app.api.thumbnails import THUMBS_DIR
+    from app.core.constants import get_thumbs_dir
 
     # Set the base library path
     await client.put("/api/settings/base_library_path", json={"value": str(temp_vault)})
@@ -95,7 +95,7 @@ async def test_delete_image_cleanup_thumbnails(client: AsyncClient, temp_vault):
     assert thumb_resp.status_code == 200
 
     # Verify that the thumbnail file exists on disk
-    thumb_file = THUMBS_DIR / f"{img_id}_sm.jpg"
+    thumb_file = get_thumbs_dir() / f"{img_id}_sm.jpg"
     assert thumb_file.exists()
 
     # Now, delete the image

@@ -46,6 +46,7 @@ export interface TransferModalProps {
     opened: boolean;
     onClose: () => void;
     setId?: number;
+    setIds?: number[];
     setTitle?: string | null;
     imageIds?: number[];
     sourceLibraryPathId?: number | null;
@@ -57,6 +58,7 @@ export function TransferModal({
     opened,
     onClose,
     setId,
+    setIds,
     setTitle,
     imageIds,
     sourceLibraryPathId,
@@ -95,6 +97,7 @@ export function TransferModal({
         reset,
     } = useTransfer({
         setId,
+        setIds,
         imageIds,
         sourceLibraryPathId,
         sourceVault,
@@ -140,9 +143,12 @@ export function TransferModal({
     const isLocalPathSelected = activeDestination?.type === 'library_path';
     const isBusy = stage === 'preflighting' || stage === 'transferring';
 
+    const isBulkSetTransfer = !isImageTransfer && Boolean(setIds && setIds.length > 1);
     const modalTitle = isImageTransfer
         ? `Transfer ${imageIds?.length || 0} ${imageIds?.length === 1 ? 'Wallpaper' : 'Wallpapers'}`
-        : `Transfer Set${setTitle ? `: ${setTitle}` : ''}`;
+        : isBulkSetTransfer
+            ? `Transfer ${setIds?.length || 0} Sets`
+            : `Transfer Set${setTitle ? `: ${setTitle}` : ''}`;
 
     const canProceedOverride =
         !isImageTransfer ||

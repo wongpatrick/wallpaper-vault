@@ -247,13 +247,50 @@ export function VaultProvider({ children, adapter: propAdapter }: VaultProviderP
         setRegistry(newRegistry);
     }, [adapter]);
 
+    const supportsLocalVaults = Boolean(adapter.supportsLocalVaults);
+
+    const pickVaultFolder = useCallback(async (): Promise<string | null> => {
+        if (!adapter.pickVaultFolder) {
+            throw new Error('Local vaults are only supported in the desktop app.');
+        }
+        return await adapter.pickVaultFolder();
+    }, [adapter]);
+
+    const createLocalVault = useCallback(async (payload: { label: string; dir: string }): Promise<VaultEntry> => {
+        if (!adapter.createLocalVault) {
+            throw new Error('Local vaults are only supported in the desktop app.');
+        }
+        const { vault, registry: newRegistry } = await adapter.createLocalVault(payload, registryRef.current);
+        setRegistry(newRegistry);
+        return vault;
+    }, [adapter]);
+
+    const openLocalVault = useCallback(async (payload: { dir: string }): Promise<VaultEntry> => {
+        if (!adapter.openLocalVault) {
+            throw new Error('Local vaults are only supported in the desktop app.');
+        }
+        const { vault, registry: newRegistry } = await adapter.openLocalVault(payload, registryRef.current);
+        setRegistry(newRegistry);
+        return vault;
+    }, [adapter]);
+
+    const retryLocalVault = useCallback(async (id: string): Promise<VaultEntry> => {
+        if (!adapter.retryLocalVault) {
+            throw new Error('Local vaults are only supported in the desktop app.');
+        }
+        const { vault, registry: newRegistry } = await adapter.retryLocalVault(id, registryRef.current);
+        setRegistry(newRegistry);
+        return vault;
+    }, [adapter]);
+
     const stateValue = useMemo<VaultStateContextType>(() => ({
         vaults: registry.vaults,
         onlineVaults,
         activeVault,
         isAggregated,
-        isLoading
-    }), [registry.vaults, onlineVaults, activeVault, isAggregated, isLoading]);
+        isLoading,
+        supportsLocalVaults
+    }), [registry.vaults, onlineVaults, activeVault, isAggregated, isLoading, supportsLocalVaults]);
 
     const actionsValue = useMemo<VaultActionsContextType>(() => ({
         switchVault,
@@ -262,8 +299,12 @@ export function VaultProvider({ children, adapter: propAdapter }: VaultProviderP
         removeVault,
         testConnection,
         refreshHealth,
-        setAggregated
-    }), [switchVault, addVault, updateVault, removeVault, testConnection, refreshHealth, setAggregated]);
+        setAggregated,
+        pickVaultFolder,
+        createLocalVault,
+        openLocalVault,
+        retryLocalVault
+    }), [switchVault, addVault, updateVault, removeVault, testConnection, refreshHealth, setAggregated, pickVaultFolder, createLocalVault, openLocalVault, retryLocalVault]);
 
     const eventValue = useMemo<VaultEventContextType>(() => ({
         onVaultSwitch

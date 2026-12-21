@@ -22,6 +22,7 @@ import {
     logBothToCombined
 } from './services/appContext';
 import { BackendProcessManager } from './services/backendProcess';
+import { LocalVaultSupervisor } from './services/localVaultSupervisor';
 import { psDaemon, isNativeWallpaperSupported } from './services/powerShellDaemon';
 import {
     getOrderedDisplays,
@@ -42,6 +43,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let mainWindow: BrowserWindow | null = null;
 let isQuitting = false;
 let vaultRegistryManager: VaultRegistryManager | null = null;
+const localVaultSupervisor = new LocalVaultSupervisor();
 
 if (process.platform === 'win32') {
     app.setAppUserModelId('com.wallpaper-vault.app');
@@ -59,6 +61,7 @@ app.disableHardwareAcceleration();
 const appContext: AppContext = {
     getMainWindow: () => mainWindow,
     getBackendPort,
+    getLocalVaultPort: (id: string) => localVaultSupervisor.getPort(id),
     isQuitting: () => isQuitting,
     setQuitting: (v: boolean) => { isQuitting = v; },
     logToCombined: logBothToCombined
@@ -341,6 +344,35 @@ ipcMain.handle('test-vault-connection', async (_event, url: string, apiKey?: str
     return await vaultRegistryManager?.testConnection(url, apiKey);
 });
 
+ipcMain.handle('dialog:pick-vault-folder', async () => {
+    const result = mainWindow
+        ? await dialog.showOpenDialog(mainWindow, {
+            title: 'Select Vault Folder',
+            properties: ['openDirectory', 'createDirectory'],
+        })
+        : await dialog.showOpenDialog({
+            title: 'Select Vault Folder',
+            properties: ['openDirectory', 'createDirectory'],
+        });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return result.filePaths[0];
+});
+
+ipcMain.handle('vault:create-local', async (_event, payload: { label: string; dir: string }) => {
+    if (!vaultRegistryManager) throw new Error('Vault registry is not initialized');
+    return await vaultRegistryManager.createLocalVault(payload);
+});
+
+ipcMain.handle('vault:open-local', async (_event, payload: { dir: string }) => {
+    if (!vaultRegistryManager) throw new Error('Vault registry is not initialized');
+    return await vaultRegistryManager.openLocalVault(payload);
+});
+
+ipcMain.handle('vault:retry-local', async (_event, id: string) => {
+    if (!vaultRegistryManager) throw new Error('Vault registry is not initialized');
+    return await vaultRegistryManager.retryLocalVault(id);
+});
+
 ipcMain.handle('get-displayfusion-status', async () => {
     return await displayFusionService.getStatus();
 });
@@ -483,6 +515,7 @@ ipcMain.handle('set-wallpaper', async (_event, { imageId, monitorIndex, style })
 
 app.on('before-quit', () => {
     isQuitting = true;
+    localVaultSupervisor.stopAll();
     backendManager.kill();
     rotationCoordinator.stop();
     trayManager.destroy();
@@ -493,17 +526,19 @@ app.on('before-quit', () => {
 app.whenReady().then(async () => {
     await loadInitialSettings();
 
-    vaultRegistryManager = new VaultRegistryManager(getBackendPort);
+    vaultRegistryManager = new VaultRegistryManager(getBackendPort, localVaultSupervisor);
     await vaultRegistryManager.loadRegistry();
-
-    vaultRegistryManager.startHealthMonitoring((data) => {
-        if (mainWindow && !mainWindow.webContents.isDestroyed()) {
-            mainWindow.webContents.send('vault-registry-updated', data);
-        }
-    });
 
     await backendManager.start();
     createWindow();
+
+    void vaultRegistryManager.startRegisteredLocalVaults().finally(() => {
+        vaultRegistryManager?.startHealthMonitoring((data) => {
+            if (mainWindow && !mainWindow.webContents.isDestroyed()) {
+                mainWindow.webContents.send('vault-registry-updated', data);
+            }
+        });
+    });
 
     const TRAY_CREATION_DELAY_MS = 1000;
     setTimeout(() => {

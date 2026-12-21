@@ -27,28 +27,49 @@ import {
     IconEdit,
     IconCheck,
     IconServer,
-    IconPlug
+    IconPlug,
+    IconFolderPlus,
+    IconFolderOpen,
+    IconRotateClockwise,
 } from '@tabler/icons-react';
 import { useVault } from '../../../hooks/useVault';
 import { AddVaultModal } from '../../../components/vault/AddVaultModal';
+import { CreateLocalVaultModal } from '../../../components/vault/CreateLocalVaultModal';
 import type { VaultEntry } from '../../../types/electron';
 
 export function ConnectedVaultsSection() {
     const { showNotification } = useAppNotifications();
-    const { vaults, activeVault, switchVault, removeVault, testConnection, refreshHealth } = useVault();
+    const {
+        vaults,
+        activeVault,
+        supportsLocalVaults,
+        switchVault,
+        removeVault,
+        testConnection,
+        refreshHealth,
+        retryLocalVault,
+    } = useVault();
 
     const [addModalOpened, { open: openAddModal, close: closeAddModal }] = useDisclosure(false);
+    const [localModalMode, setLocalModalMode] = useState<'create' | 'open'>('create');
+    const [localModalOpened, { open: openLocalModal, close: closeLocalModal }] = useDisclosure(false);
     const [deleteModalOpened, { open: openDeleteModal, close: closeDeleteModal }] = useDisclosure(false);
     const [editingVault, setEditingVault] = useState<VaultEntry | null>(null);
     const [vaultToDelete, setVaultToDelete] = useState<VaultEntry | null>(null);
     const [testingId, setTestingId] = useState<string | null>(null);
+    const [retryingId, setRetryingId] = useState<string | null>(null);
 
     const getStatusColor = (status?: string) => {
         switch (status) {
             case 'online':
                 return '#40c057';
+            case 'starting':
+                return '#fab005';
             case 'unauthorized':
+            case 'error':
                 return '#fa5252';
+            case 'folder-missing':
+                return '#fd7e14';
             case 'offline':
             default:
                 return '#868e96';
@@ -59,11 +80,45 @@ export function ConnectedVaultsSection() {
         switch (status) {
             case 'online':
                 return 'Online';
+            case 'starting':
+                return 'Starting';
             case 'unauthorized':
                 return 'Unauthorized';
+            case 'folder-missing':
+                return 'Offline – folder not found';
+            case 'error':
+                return 'Error';
             case 'offline':
             default:
                 return 'Offline';
+        }
+    };
+
+    const handleRetryLocal = async (vault: VaultEntry) => {
+        setRetryingId(vault.id);
+        try {
+            const updated = await retryLocalVault(vault.id);
+            if (updated.status === 'online') {
+                showNotification({
+                    title: 'Local Vault Online',
+                    message: `"${vault.label}" started successfully.`,
+                    color: 'teal',
+                });
+            } else {
+                showNotification({
+                    title: 'Vault Unavailable',
+                    message: updated.statusDetail || getStatusLabel(updated.status),
+                    color: 'orange',
+                });
+            }
+        } catch (err: unknown) {
+            showNotification({
+                title: 'Retry Failed',
+                message: err instanceof Error ? err.message : 'Failed to restart local vault',
+                color: 'red',
+            });
+        } finally {
+            setRetryingId(null);
         }
     };
 
@@ -138,7 +193,7 @@ export function ConnectedVaultsSection() {
                         </Text>
                     </Stack>
 
-                    <Group gap="xs">
+                    <Group gap="xs" wrap="wrap">
                         <Button
                             variant="light"
                             color="gray"
@@ -148,6 +203,32 @@ export function ConnectedVaultsSection() {
                         >
                             Refresh Status
                         </Button>
+                        {supportsLocalVaults && (
+                            <>
+                                <Button
+                                    variant="light"
+                                    size="sm"
+                                    leftSection={<IconFolderPlus size={16} />}
+                                    onClick={() => {
+                                        setLocalModalMode('create');
+                                        openLocalModal();
+                                    }}
+                                >
+                                    Create Local Vault
+                                </Button>
+                                <Button
+                                    variant="light"
+                                    size="sm"
+                                    leftSection={<IconFolderOpen size={16} />}
+                                    onClick={() => {
+                                        setLocalModalMode('open');
+                                        openLocalModal();
+                                    }}
+                                >
+                                    Open Local Vault
+                                </Button>
+                            </>
+                        )}
                         <Button
                             leftSection={<IconPlus size={16} />}
                             size="sm"
@@ -189,9 +270,14 @@ export function ConnectedVaultsSection() {
                                                         boxShadow: `0 0 6px ${getStatusColor(vault.status)}`
                                                     }}
                                                 />
-                                                <Text size="xs" c="dimmed">
-                                                    {getStatusLabel(vault.status)}
-                                                </Text>
+                                                <Tooltip
+                                                    label={vault.statusDetail || getStatusLabel(vault.status)}
+                                                    disabled={!vault.statusDetail}
+                                                >
+                                                    <Text size="xs" c="dimmed">
+                                                        {getStatusLabel(vault.status)}
+                                                    </Text>
+                                                </Tooltip>
                                             </Group>
                                         </Table.Td>
 
@@ -200,9 +286,14 @@ export function ConnectedVaultsSection() {
                                                 <Text fw={600} size="sm">
                                                     {vault.label}
                                                 </Text>
-                                                {vault.isLocal && (
+                                                {(vault.kind === 'main' || vault.isLocal) && (
                                                     <Badge size="xs" variant="light" color="blue">
-                                                        Local Built-in
+                                                        Main Vault
+                                                    </Badge>
+                                                )}
+                                                {vault.kind === 'local' && (
+                                                    <Badge size="xs" variant="light" color="teal">
+                                                        Local Folder
                                                     </Badge>
                                                 )}
                                                 {isActive && (
@@ -214,9 +305,16 @@ export function ConnectedVaultsSection() {
                                         </Table.Td>
 
                                         <Table.Td>
-                                            <Text size="xs" c="dimmed" style={{ fontFamily: 'monospace' }}>
-                                                {vault.url}
-                                            </Text>
+                                            <Stack gap={2}>
+                                                <Text size="xs" c="dimmed" style={{ fontFamily: 'monospace' }}>
+                                                    {vault.url}
+                                                </Text>
+                                                {vault.vaultDir && (
+                                                    <Text size="xs" c="dimmed" truncate maw={280} title={vault.vaultDir}>
+                                                        {vault.vaultDir}
+                                                    </Text>
+                                                )}
+                                            </Stack>
                                         </Table.Td>
 
                                         <Table.Td>
@@ -240,6 +338,20 @@ export function ConnectedVaultsSection() {
                                                     <Badge size="sm" variant="outline" color="blue">
                                                         Selected
                                                     </Badge>
+                                                )}
+
+                                                {vault.kind === 'local' && vault.status !== 'online' && (
+                                                    <Tooltip label="Retry starting local vault">
+                                                        <ActionIcon
+                                                            variant="subtle"
+                                                            color="orange"
+                                                            size="sm"
+                                                            loading={retryingId === vault.id}
+                                                            onClick={() => handleRetryLocal(vault)}
+                                                        >
+                                                            <IconRotateClockwise size={16} />
+                                                        </ActionIcon>
+                                                    </Tooltip>
                                                 )}
 
                                                 <Tooltip label="Test Connection">
@@ -268,7 +380,7 @@ export function ConnectedVaultsSection() {
                                                     </ActionIcon>
                                                 </Tooltip>
 
-                                                {!vault.isLocal ? (
+                                                {vault.kind !== 'main' && !vault.isLocal ? (
                                                     <Tooltip label="Remove Vault">
                                                         <ActionIcon
                                                             variant="subtle"
@@ -280,7 +392,7 @@ export function ConnectedVaultsSection() {
                                                         </ActionIcon>
                                                     </Tooltip>
                                                 ) : (
-                                                    <Tooltip label="Local vault cannot be removed">
+                                                    <Tooltip label="Main vault cannot be removed">
                                                         <ActionIcon
                                                             variant="subtle"
                                                             color="gray"
@@ -311,20 +423,29 @@ export function ConnectedVaultsSection() {
                 editingVault={editingVault}
             />
 
+            {/* Create / Open Local Vault Modal */}
+            <CreateLocalVaultModal
+                opened={localModalOpened}
+                mode={localModalMode}
+                onClose={closeLocalModal}
+            />
+
             {/* Delete Confirmation Modal */}
             <Modal
                 opened={deleteModalOpened}
                 onClose={closeDeleteModal}
-                title={<Text fw={600}>Remove Remote Vault</Text>}
+                title={<Text fw={600}>{vaultToDelete?.kind === 'local' ? 'Unregister Local Vault' : 'Remove Remote Vault'}</Text>}
                 centered
                 radius="md"
             >
                 <Stack gap="md">
                     <Text size="sm">
-                        Are you sure you want to remove the connection to <strong>{vaultToDelete?.label}</strong> ({vaultToDelete?.url})?
+                        Are you sure you want to remove <strong>{vaultToDelete?.label}</strong> ({vaultToDelete?.vaultDir || vaultToDelete?.url})?
                     </Text>
                     <Text size="xs" c="dimmed">
-                        This only disconnects the vault from your client app. No library files, tags, or database records on the remote server will be deleted.
+                        {vaultToDelete?.kind === 'local'
+                            ? 'This stops the vault backend and unregisters it from the app. No files, thumbnails, or database records on disk will be deleted.'
+                            : 'This only disconnects the vault from your client app. No library files, tags, or database records on the remote server will be deleted.'}
                     </Text>
                     <Group justify="flex-end" mt="md">
                         <Button variant="subtle" color="gray" onClick={closeDeleteModal}>

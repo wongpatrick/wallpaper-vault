@@ -21,7 +21,7 @@ describe('ConnectedVaultsSection Component', () => {
         );
 
         expect(screen.getByText('Connected Vaults')).toBeInTheDocument();
-        expect(screen.getByText('Local Built-in')).toBeInTheDocument();
+        expect(screen.getByText('Main Vault')).toBeInTheDocument();
         expect(screen.getByText('Active Context')).toBeInTheDocument();
     });
 });

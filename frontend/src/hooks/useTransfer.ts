@@ -14,6 +14,27 @@ import type { VaultEntry } from '../types/electron';
 import type { Set as SetModel, SetPage } from '../api/model';
 
 const DESTINATION_SETS_LIMIT = 500;
+export const TRANSFER_MODE_STORAGE_KEY = 'wallpaper_vault_transfer_mode';
+
+function readCachedTransferMode(): TransferMode {
+    try {
+        const stored = localStorage.getItem(TRANSFER_MODE_STORAGE_KEY);
+        if (stored === 'copy' || stored === 'move') {
+            return stored;
+        }
+    } catch {
+        // ignore storage errors
+    }
+    return 'copy';
+}
+
+function writeCachedTransferMode(nextMode: TransferMode): void {
+    try {
+        localStorage.setItem(TRANSFER_MODE_STORAGE_KEY, nextMode);
+    } catch {
+        // ignore storage errors
+    }
+}
 
 export type TransferDestinationType = 'vault' | 'library_path';
 export type TransferMode = 'copy' | 'move';
@@ -132,6 +153,7 @@ export interface TransferSuccessInfo {
 
 export interface UseTransferParams {
     setId?: number;
+    setIds?: number[];
     imageIds?: number[];
     sourceLibraryPathId?: number | null;
     sourceVault?: VaultEntry;
@@ -154,6 +176,7 @@ function cleanVaultUrl(url: string): string {
 
 export function useTransfer({
     setId,
+    setIds,
     imageIds,
     sourceLibraryPathId,
     sourceVault,
@@ -165,9 +188,14 @@ export function useTransfer({
     const { data: libraryPathsData } = useListLibraryPathsApiLibraryPathsGet();
 
     const effectiveSourceVault = sourceVault || activeVault;
+    const effectiveSetIds = useMemo<number[]>(() => {
+        if (setIds && setIds.length > 0) return setIds;
+        if (setId !== undefined) return [setId];
+        return [];
+    }, [setId, setIds]);
 
     const [selectedDestination, setSelectedDestination] = useState<string | null>(null);
-    const [mode, setModeState] = useState<TransferMode>('copy');
+    const [mode, setModeState] = useState<TransferMode>(readCachedTransferMode);
     const [stage, setStage] = useState<TransferStage>('select');
     const [packages, setPackages] = useState<SetTransferPackage[]>([]);
     const [preflightResult, setPreflightResult] = useState<TransferPreflightResult | null>(null);
@@ -225,6 +253,7 @@ export function useTransfer({
 
     const setMode = useCallback((nextMode: TransferMode) => {
         setModeState(nextMode);
+        writeCachedTransferMode(nextMode);
     }, []);
 
     const handleSelectDestination = useCallback((val: string | null) => {
@@ -286,7 +315,7 @@ export function useTransfer({
 
     const reset = useCallback(() => {
         setSelectedDestination(null);
-        setModeState('copy');
+        setModeState(readCachedTransferMode());
         setStage('select');
         setPackages([]);
         setPreflightResult(null);
@@ -318,15 +347,19 @@ export function useTransfer({
             const destBase = cleanVaultUrl(destVault.url);
 
             let exportedPackages: SetTransferPackage[] = [];
-            if (setId !== undefined && (!imageIds || imageIds.length === 0)) {
-                const exportRes = await AXIOS_INSTANCE.get<SetTransferPackage>(
-                    `${sourceBase}/api/vault/transfer/export/set/${setId}`,
-                    {
-                        headers: buildVaultHeaders(effectiveSourceVault),
-                        skipAuthInterceptor: true,
-                    }
+            if (effectiveSetIds.length > 0 && (!imageIds || imageIds.length === 0)) {
+                exportedPackages = await Promise.all(
+                    effectiveSetIds.map(async (id) => {
+                        const exportRes = await AXIOS_INSTANCE.get<SetTransferPackage>(
+                            `${sourceBase}/api/vault/transfer/export/set/${id}`,
+                            {
+                                headers: buildVaultHeaders(effectiveSourceVault),
+                                skipAuthInterceptor: true,
+                            }
+                        );
+                        return exportRes.data;
+                    })
                 );
-                exportedPackages = [exportRes.data];
             } else if (imageIds && imageIds.length > 0) {
                 const exportRes = await AXIOS_INSTANCE.get<{ packages: SetTransferPackage[] }>(
                     `${sourceBase}/api/vault/transfer/export/images`,
@@ -362,7 +395,7 @@ export function useTransfer({
             setError(msg);
             setStage('error');
         }
-    }, [activeDestination, effectiveSourceVault, setId, imageIds]);
+    }, [activeDestination, effectiveSourceVault, effectiveSetIds, imageIds]);
 
     const executeTransfer = useCallback(async () => {
         if (!activeDestination) return;
@@ -374,33 +407,48 @@ export function useTransfer({
             // 1. Local Library Path shortcut
             if (activeDestination.type === 'library_path' && activeDestination.libraryPathId !== undefined) {
                 const sourceBase = cleanVaultUrl(effectiveSourceVault.url);
-                const payload: Record<string, unknown> = {
-                    destination_library_path_id: activeDestination.libraryPathId,
-                };
-                if (setId !== undefined && (!imageIds || imageIds.length === 0)) {
-                    payload.set_id = setId;
+                let totalMoved = 0;
+
+                if (effectiveSetIds.length > 0 && (!imageIds || imageIds.length === 0)) {
+                    for (const id of effectiveSetIds) {
+                        const res = await AXIOS_INSTANCE.post<LocalTransferResponse>(
+                            `${sourceBase}/api/vault/transfer/local`,
+                            {
+                                destination_library_path_id: activeDestination.libraryPathId,
+                                set_id: id,
+                            },
+                            {
+                                headers: buildVaultHeaders(effectiveSourceVault),
+                                skipAuthInterceptor: true,
+                            }
+                        );
+                        totalMoved += res.data.moved_image_count;
+                    }
                 } else if (imageIds && imageIds.length > 0) {
-                    payload.image_ids = imageIds;
+                    const payload: Record<string, unknown> = {
+                        destination_library_path_id: activeDestination.libraryPathId,
+                        image_ids: imageIds,
+                    };
                     if (targetSetMode === 'existing' && targetSetId) {
                         payload.target_set_id = Number(targetSetId);
                     } else if (targetSetMode === 'new' && targetSetTitle.trim()) {
                         payload.target_set_title = targetSetTitle.trim();
                     }
+                    const res = await AXIOS_INSTANCE.post<LocalTransferResponse>(
+                        `${sourceBase}/api/vault/transfer/local`,
+                        payload,
+                        {
+                            headers: buildVaultHeaders(effectiveSourceVault),
+                            skipAuthInterceptor: true,
+                        }
+                    );
+                    totalMoved = res.data.moved_image_count;
                 }
-
-                const res = await AXIOS_INSTANCE.post<LocalTransferResponse>(
-                    `${sourceBase}/api/vault/transfer/local`,
-                    payload,
-                    {
-                        headers: buildVaultHeaders(effectiveSourceVault),
-                        skipAuthInterceptor: true,
-                    }
-                );
 
                 await queryClient.invalidateQueries();
                 showNotification({
                     title: 'Library Path Move Complete',
-                    message: `Moved ${res.data.moved_image_count} image(s) to ${activeDestination.label}.`,
+                    message: `Moved ${totalMoved} image(s) to ${activeDestination.label}.`,
                     color: 'green',
                 });
 
@@ -408,7 +456,7 @@ export function useTransfer({
                 onSuccess?.({
                     mode: 'move',
                     destinationType: 'library_path',
-                    transferredCount: res.data.moved_image_count,
+                    transferredCount: totalMoved,
                     skippedCount: 0,
                 });
                 return;
@@ -508,13 +556,15 @@ export function useTransfer({
                 }
             );
 
-            // 3. If Move mode, delete source set or source images after destination is confirmed
+            // 3. If Move mode, delete source set(s) or source images after destination is confirmed
             if (effectiveMode === 'move') {
-                if (setId !== undefined && (!imageIds || imageIds.length === 0)) {
-                    await AXIOS_INSTANCE.delete(`${sourceBase}/api/sets/${setId}`, {
-                        headers: buildVaultHeaders(effectiveSourceVault),
-                        skipAuthInterceptor: true,
-                    });
+                if (effectiveSetIds.length > 0 && (!imageIds || imageIds.length === 0)) {
+                    for (const id of effectiveSetIds) {
+                        await AXIOS_INSTANCE.delete(`${sourceBase}/api/sets/${id}`, {
+                            headers: buildVaultHeaders(effectiveSourceVault),
+                            skipAuthInterceptor: true,
+                        });
+                    }
                 } else if (imageIds && imageIds.length > 0) {
                     for (const id of imageIds) {
                         await AXIOS_INSTANCE.delete(`${sourceBase}/api/images/${id}`, {
@@ -558,7 +608,7 @@ export function useTransfer({
     }, [
         activeDestination,
         effectiveSourceVault,
-        setId,
+        effectiveSetIds,
         imageIds,
         targetSetMode,
         targetSetId,

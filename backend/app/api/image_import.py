@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.core import tasks
+from app.core.config import settings
 from app.core.crop import collect_image_paths
 from app.core.rate_limit import limiter
 from app.db.session import SessionLocal, get_db
@@ -30,7 +31,7 @@ router = APIRouter()
 
 def get_temp_imports_root() -> Path:
     """Returns canonical root directory for staged temporary file imports."""
-    root = Path(__file__).resolve().parent.parent.parent / "temp_imports"
+    root = settings.temp_imports_dir
     root.mkdir(parents=True, exist_ok=True)
     return root
 
