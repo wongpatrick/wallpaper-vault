@@ -14,6 +14,11 @@ export interface ImageGridSelection {
     mode: boolean;
     selectedIds: Set<number>;
     onToggle: (id: number) => void;
+    onSelectRange?: (allIds: number[], targetId: number) => void;
+    onSelectAll?: (allIds: number[]) => void;
+    onClear?: () => void;
+    focusedId?: number | null;
+    onItemClick?: (id: number, originalIndex: number, e: React.MouseEvent | React.TouchEvent) => void;
 }
 
 export interface ImageGridPaginationStatus {
@@ -103,8 +108,10 @@ const VirtualColumn = React.memo(function VirtualColumn({
                             image={item.image}
                             originalIndex={item.originalIdx}
                             onClick={onImageClick}
+                            onSelectClick={selection.onItemClick}
                             selectionMode={selection.mode}
                             selected={selection.selectedIds.has(item.image.id)}
+                            focused={selection.focusedId === item.image.id}
                             onToggleSelect={selection.onToggle}
                             onSetWallpaper={onSetWallpaper}
                             isAggregated={isAggregated}
@@ -142,6 +149,16 @@ export const ImageGrid: React.FC<ImageGridProps> = ({
         window.addEventListener('resize', updateOffset);
         return () => window.removeEventListener('resize', updateOffset);
     }, [allImages.length, isLoading]);
+
+    useEffect(() => {
+        if (selection.focusedId === null || selection.focusedId === undefined || !gridRef.current) {
+            return;
+        }
+        const el = gridRef.current.querySelector(`[data-image-id="${selection.focusedId}"]`);
+        if (el instanceof HTMLElement && typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ block: 'nearest' });
+        }
+    }, [selection.focusedId]);
 
     return (
         <Box ref={gridRef} style={{ position: 'relative', minHeight: '60vh' }}>

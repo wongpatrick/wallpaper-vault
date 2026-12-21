@@ -16,8 +16,10 @@ interface ImageGridItemProps {
     image: WithMultiVault<ImageModel>;
     originalIndex?: number;
     onClick?: (originalIndex: number) => void;
+    onSelectClick?: (id: number, originalIndex: number, e: React.MouseEvent | React.TouchEvent) => void;
     selectionMode?: boolean;
     selected?: boolean;
+    focused?: boolean;
     onToggleSelect?: (id: number) => void;
     onSetWallpaper?: (image: ImageModel) => void;
     isAggregated?: boolean;
@@ -31,8 +33,10 @@ export const ImageGridItem = memo(function ImageGridItem({
     image,
     originalIndex = 0,
     onClick,
+    onSelectClick,
     selectionMode,
     selected,
+    focused,
     onToggleSelect,
     onSetWallpaper,
     isAggregated = false,
@@ -46,6 +50,10 @@ export const ImageGridItem = memo(function ImageGridItem({
                         'transparent';
 
     const handleItemClick = (e: React.MouseEvent | React.TouchEvent) => {
+        if (onSelectClick) {
+            onSelectClick(image.id, originalIndex, e);
+            return;
+        }
         if (selectionMode && onToggleSelect) {
             e.stopPropagation();
             onToggleSelect(image.id);
@@ -70,6 +78,8 @@ export const ImageGridItem = memo(function ImageGridItem({
             radius="xs"
             withBorder={false}
             className="image-card"
+            data-image-id={image.id}
+            data-focused={focused ? 'true' : undefined}
             style={{
                 cursor: 'pointer',
                 overflow: 'hidden',
@@ -77,6 +87,8 @@ export const ImageGridItem = memo(function ImageGridItem({
                 backgroundColor: 'transparent',
                 position: 'relative',
                 border: rating !== ImageRating.SAFE ? `2px solid ${borderColor}` : undefined,
+                outline: focused ? '2px solid var(--mantine-color-blue-5)' : undefined,
+                outlineOffset: focused ? '2px' : undefined,
                 boxSizing: 'border-box',
                 opacity: selectionMode && !selected ? OPACITY_UNSELECTED : OPACITY_FULL,
                 transform: selected ? 'scale(0.95)' : 'none',

@@ -8,6 +8,7 @@ import { useViewportSize } from '@mantine/hooks';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { ImageGridItem } from '../../../components/images/ImageGridItem';
 import { useVault } from '../../../hooks/useVault';
+import { useGridKeyboardSelection } from '../../../hooks/useGridKeyboardSelection';
 import type { Image as ImageModel } from '../../../api/model';
 
 interface SetImageGalleryProps {
@@ -15,16 +16,22 @@ interface SetImageGalleryProps {
     selectionMode: boolean;
     selectedImageIds: Set<number>;
     toggleImageSelect: (id: number) => void;
+    onSelectRange?: (allIds: number[], targetId: number) => void;
+    onSelectAll?: (allIds: number[]) => void;
+    onClearSelection?: () => void;
     onImageClick: (index: number) => void;
     onSetWallpaper?: (image: ImageModel) => void;
+    keyboardEnabled?: boolean;
 }
 
 interface VirtualColumnProps {
     items: { originalIdx: number; image: ImageModel }[];
     parentOffsetTop: number;
     onImageClick: (index: number) => void;
+    onSelectClick: (id: number, originalIndex: number, e: React.MouseEvent | React.TouchEvent) => void;
     selectionMode: boolean;
     selectedImageIds: Set<number>;
+    focusedId: number | null;
     toggleImageSelect: (id: number) => void;
     onSetWallpaper?: (image: ImageModel) => void;
     isAggregated?: boolean;
@@ -40,8 +47,10 @@ const VirtualColumn = React.memo(function VirtualColumn({
     items,
     parentOffsetTop,
     onImageClick,
+    onSelectClick,
     selectionMode,
     selectedImageIds,
+    focusedId,
     toggleImageSelect,
     onSetWallpaper,
     isAggregated,
@@ -89,8 +98,10 @@ const VirtualColumn = React.memo(function VirtualColumn({
                             image={item.image}
                             originalIndex={item.originalIdx}
                             onClick={onImageClick}
+                            onSelectClick={onSelectClick}
                             selectionMode={selectionMode}
                             selected={selectedImageIds.has(item.image.id)}
+                            focused={focusedId === item.image.id}
                             onToggleSelect={toggleImageSelect}
                             onSetWallpaper={onSetWallpaper}
                             isAggregated={isAggregated}
@@ -107,8 +118,12 @@ export function SetImageGallery({
     selectionMode,
     selectedImageIds,
     toggleImageSelect,
+    onSelectRange,
+    onSelectAll,
+    onClearSelection,
     onImageClick,
     onSetWallpaper,
+    keyboardEnabled = true,
 }: SetImageGalleryProps) {
     const gridRef = useRef<HTMLDivElement>(null);
     const [parentOffsetTop, setParentOffsetTop] = useState(0);
@@ -121,6 +136,33 @@ export function SetImageGallery({
         if (width < BREAKPOINT_LG) return 3;
         return 4;
     }, [width]);
+
+    const safeImages = useMemo(() => images ?? [], [images]);
+    const noopRange = () => {};
+    const noopAll = () => {};
+    const noopClear = () => {};
+
+    const { focusedId, handleItemClick } = useGridKeyboardSelection({
+        items: safeImages,
+        columnCount,
+        selectionMode,
+        onToggle: toggleImageSelect,
+        onSelectRange: onSelectRange ?? noopRange,
+        onSelectAll: onSelectAll ?? noopAll,
+        onClear: onClearSelection ?? noopClear,
+        onOpenItem: onImageClick,
+        enabled: keyboardEnabled && safeImages.length > 0,
+    });
+
+    useEffect(() => {
+        if (focusedId === null || !gridRef.current) {
+            return;
+        }
+        const el = gridRef.current.querySelector(`[data-image-id="${focusedId}"]`);
+        if (el instanceof HTMLElement && typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ block: 'nearest' });
+        }
+    }, [focusedId]);
 
     const columns = useMemo(() => {
         if (!images) return [];
@@ -156,8 +198,10 @@ export function SetImageGallery({
                         items={col}
                         parentOffsetTop={parentOffsetTop}
                         onImageClick={onImageClick}
+                        onSelectClick={handleItemClick}
                         selectionMode={selectionMode}
                         selectedImageIds={selectedImageIds}
+                        focusedId={focusedId}
                         toggleImageSelect={toggleImageSelect}
                         onSetWallpaper={onSetWallpaper}
                         isAggregated={isAggregated}

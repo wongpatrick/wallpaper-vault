@@ -1,7 +1,7 @@
 /**
  * @file Header banner component for SetDetail page.
  */
-import { Title, Text, Group, Badge, Button, Menu, ActionIcon, Stack } from '@mantine/core';
+import { Title, Text, Group, Badge, Button, Menu, ActionIcon, Stack, Tooltip } from '@mantine/core';
 import {
     IconArrowLeft, IconCheck, IconRefresh, IconFolder, IconSettings,
     IconDotsVertical, IconSparkles, IconExternalLink, IconTrash, IconLock, IconArrowsExchange
@@ -90,14 +90,20 @@ export function SetHeader({
                             Select All
                         </Button>
                     )}
-                    <Button 
-                        variant={selectionMode ? "filled" : "light"} 
-                        color={selectionMode ? "blue" : "gray"}
-                        leftSection={selectionMode ? <IconCheck size={ICON_SIZE_MD} /> : null}
-                        onClick={() => selectionMode ? clearSelection() : enterSelectionMode()}
+                    <Tooltip
+                        label="Shift+Click range · Ctrl/Cmd+Click toggle · Ctrl/Cmd+A all · Arrows/Space · Esc clear"
+                        position="bottom-end"
+                        withArrow
                     >
-                        {selectionMode ? "Finish Selecting" : "Select Items"}
-                    </Button>
+                        <Button 
+                            variant={selectionMode ? "filled" : "light"} 
+                            color={selectionMode ? "blue" : "gray"}
+                            leftSection={selectionMode ? <IconCheck size={ICON_SIZE_MD} /> : null}
+                            onClick={() => selectionMode ? clearSelection() : enterSelectionMode()}
+                        >
+                            {selectionMode ? "Finish Selecting" : "Select Items"}
+                        </Button>
+                    </Tooltip>
                 </Group>
             </Group>
 
