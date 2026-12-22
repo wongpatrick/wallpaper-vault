@@ -1,8 +1,13 @@
 """
 Main application entry point and FastAPI configuration for the Wallpaper Vault backend.
 """
+import asyncio
+from collections.abc import Callable
 from contextlib import asynccontextmanager
+import os
 from pathlib import Path
+import signal
+import sys
 from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -17,6 +22,7 @@ from app.core.vault_lock import (
     LOCK_CONFLICT_EXIT_CODE,
     VaultLockError,
     acquire_vault_lock,
+    is_pid_alive,
     release_vault_lock,
 )
 from app.core.demo_middleware import DemoSandboxMiddleware
@@ -24,6 +30,54 @@ from app.core.rate_limit import limiter
 import structlog
 
 logger = structlog.get_logger(__name__)
+
+PARENT_PID_POLL_INTERVAL_S = 2.0
+
+
+def parse_parent_pid(raw: str | None) -> int | None:
+    """Parse an optional PARENT_PID environment variable into a positive integer."""
+    if raw is None:
+        return None
+    stripped = raw.strip()
+    if not stripped:
+        return None
+    try:
+        pid = int(stripped)
+    except ValueError:
+        logger.warning("Ignoring invalid PARENT_PID value", raw=raw)
+        return None
+    return pid if pid > 0 else None
+
+
+async def watch_parent_pid(
+    parent_pid: int,
+    lock_path: Path | None = None,
+    lock_acquired: bool = False,
+    poll_interval: float = PARENT_PID_POLL_INTERVAL_S,
+    on_parent_exit: Callable[[], None] | None = None,
+) -> None:
+    """Monitor parent Electron PID and trigger graceful shutdown if it exits."""
+    while True:
+        await asyncio.sleep(poll_interval)
+        if not is_pid_alive(parent_pid):
+            logger.warning(
+                "Parent process exited; shutting down local vault backend",
+                parent_pid=parent_pid,
+                pid=os.getpid(),
+            )
+            if on_parent_exit is not None:
+                on_parent_exit()
+                return
+            if sys.platform == "win32":
+                if lock_acquired and lock_path is not None:
+                    release_vault_lock(lock_path)
+                try:
+                    signal.raise_signal(signal.SIGTERM)
+                except OSError:
+                    os._exit(0)
+            else:
+                os.kill(os.getpid(), signal.SIGTERM)
+            return
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -50,6 +104,18 @@ async def lifespan(app: FastAPI):
         except VaultLockError as e:
             logger.error("Failed to acquire vault lock", error=str(e), lock_path=str(settings.lock_file_path))
             raise SystemExit(LOCK_CONFLICT_EXIT_CODE) from e
+
+    watchdog_task: asyncio.Task[None] | None = None
+    parent_pid = parse_parent_pid(os.getenv("PARENT_PID"))
+    if parent_pid is not None:
+        logger.info("Starting parent PID watchdog", parent_pid=parent_pid)
+        watchdog_task = asyncio.create_task(
+            watch_parent_pid(
+                parent_pid=parent_pid,
+                lock_path=settings.lock_file_path if settings.vault_root is not None else None,
+                lock_acquired=lock_acquired,
+            )
+        )
 
     try:
         # Ensure all tables and migrations are updated in the database
@@ -103,6 +169,12 @@ async def lifespan(app: FastAPI):
                 logger.error("Failed to clean up temporary imports directory", error=str(e), path=str(temp_dir))
         yield
     finally:
+        if watchdog_task is not None:
+            watchdog_task.cancel()
+            try:
+                await watchdog_task
+            except asyncio.CancelledError:
+                pass
         if lock_acquired:
             release_vault_lock(settings.lock_file_path)
 

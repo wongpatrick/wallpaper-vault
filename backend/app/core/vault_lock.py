@@ -60,6 +60,11 @@ def _is_pid_alive(pid: int) -> bool:
             return True
 
 
+def is_pid_alive(pid: int) -> bool:
+    """Public wrapper around _is_pid_alive for cross-platform process checks."""
+    return _is_pid_alive(pid)
+
+
 def _write_lock_exclusively(lock_path: Path, payload: bytes) -> None:
     """Atomically create lock_path with O_CREAT | O_EXCL and write payload."""
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
