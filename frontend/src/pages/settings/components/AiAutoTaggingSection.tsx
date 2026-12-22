@@ -31,6 +31,7 @@ const BADGE_ICON_SIZE = 12;
 const BUTTON_ICON_SIZE = 14;
 
 const PREDEFINED_MODELS = [
+    { value: 'camie_v2', label: 'Camie Tagger v2 (70k+ Tags)' },
     { value: 'wd_eva02_large_v3', label: 'WD EVA02 Large v3 (Latest SOTA - Recommended)' },
     { value: 'wd_swinv2_v3', label: 'WD SwinV2 v3 (High Quality Scenes)' },
     { value: 'wd_convnext_v3', label: 'WD ConvNeXt v3 (Fast & Balanced)' },

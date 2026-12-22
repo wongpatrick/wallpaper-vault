@@ -442,3 +442,195 @@ def test_wd14_onnx_tagger_custom_repo_loading(mock_ort_session, mock_hf_download
         filename="selected_tags.csv", 
         cache_dir=str(app_models_dir)
     )
+
+
+def test_model_spec_registry_preserves_legacy_and_adds_camie():
+    """Verify camie_v2 spec is registered while all legacy WD specs stay unchanged."""
+    from app.services.ai_tagging import MODEL_SPECS, PREDEFINED_REPOS, resolve_model_spec
+
+    camie = resolve_model_spec(model_source="predefined", model_type="camie_v2")
+    assert camie.repo_id == "Camais03/camie-tagger-v2"
+    assert camie.model_filename == "camie-tagger-v2.onnx"
+    assert camie.tags_filename == "camie-tagger-v2-metadata.json"
+    assert camie.tags_format == "camie_json"
+    assert camie.color_order == "rgb"
+    assert camie.normalize == "imagenet"
+    assert camie.apply_sigmoid is True
+    assert camie.output_index == 1
+
+    # Legacy WD models keep default filenames, BGR, unnormalized, single output
+    for legacy_key in [
+        "wd_eva02_large_v3",
+        "wd_swinv2_v3",
+        "wd_convnext_v3",
+        "wd_vit_large_v3",
+        "wd_vit_v3",
+        "wd14_convnext_v2",
+        "wd14_vit_v2",
+        "wd14_swinv2_v2",
+        "wd14_onnx",
+    ]:
+        spec = MODEL_SPECS[legacy_key]
+        assert PREDEFINED_REPOS[legacy_key] == spec.repo_id
+        assert spec.model_filename == "model.onnx"
+        assert spec.tags_filename == "selected_tags.csv"
+        assert spec.tags_format == "csv"
+        assert spec.color_order == "bgr"
+        assert spec.normalize == "none"
+        assert spec.output_index == 0
+
+
+def test_is_model_cached_camie_and_local_json(tmp_path, monkeypatch):
+    """Verify cache checks use model-specific filenames and accept .json locally."""
+    from app.services import ai_tagging
+
+    monkeypatch.setattr(ai_tagging, "get_app_models_dir", lambda: tmp_path)
+
+    snap_dir = tmp_path / "models--Camais03--camie-tagger-v2" / "snapshots" / "abc123"
+    snap_dir.mkdir(parents=True)
+
+    # Wrong filenames should not count as cached
+    (snap_dir / "model.onnx").write_bytes(b"wrong")
+    (snap_dir / "selected_tags.csv").write_text("tag_id,name,category,count\n")
+    cached, _ = ai_tagging.is_model_cached(model_source="predefined", model_type="camie_v2")
+    assert cached is False
+
+    # Correct Camie filenames count as cached
+    (snap_dir / "camie-tagger-v2.onnx").write_bytes(b"onnx-data")
+    (snap_dir / "camie-tagger-v2-metadata.json").write_text("{}")
+    cached, size_bytes = ai_tagging.is_model_cached(model_source="predefined", model_type="camie_v2")
+    assert cached is True
+    assert size_bytes > 0
+
+    # Local folder with .onnx + .json counts as cached
+    local_dir = tmp_path / "local_camie"
+    local_dir.mkdir()
+    (local_dir / "custom.onnx").write_bytes(b"onnx")
+    (local_dir / "metadata.json").write_text("{}")
+    local_cached, local_size = ai_tagging.is_model_cached(model_source="local", custom_path=str(local_dir))
+    assert local_cached is True
+    assert local_size > 0
+
+
+@patch("app.services.ai_tagging.hf_hub_download")
+@patch("onnxruntime.InferenceSession")
+def test_camie_v2_download_preprocessing_and_refined_logits(mock_ort_session, mock_hf_download, tmp_path):
+    """Test Camie v2 download filenames, nested JSON parsing, RGB ImageNet preprocessing, and refined_logits."""
+    import json
+
+    onnx_file = tmp_path / "camie-tagger-v2.onnx"
+    meta_file = tmp_path / "camie-tagger-v2-metadata.json"
+    onnx_file.write_bytes(b"dummy onnx")
+    meta_file.write_text(
+        json.dumps(
+            {
+                "dataset_info": {
+                    "tag_mapping": {
+                        "idx_to_tag": {
+                            "0": "long_hair",
+                            "1": "hatsune_miku",
+                            "2": "vocaloid",
+                            "3": "some_artist",
+                        },
+                        "tag_to_category": {
+                            "long_hair": "general",
+                            "hatsune_miku": "character",
+                            "vocaloid": "copyright",
+                            "some_artist": "artist",
+                        },
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    mock_hf_download.side_effect = [str(onnx_file), str(meta_file)]
+
+    mock_input = MagicMock()
+    mock_input.name = "input"
+    mock_input.shape = [1, 3, 512, 512]
+    mock_session = MagicMock()
+    mock_session.get_inputs.return_value = [mock_input]
+    # outputs[0] = initial_logits (low), outputs[1] = refined_logits (high for 0, 1, 2, 3)
+    initial_logits = np.array([[-5.0, -5.0, -5.0, -5.0]], dtype=np.float32)
+    refined_logits = np.array([[2.0, 3.0, 4.0, 4.0]], dtype=np.float32)
+    mock_session.run.return_value = [initial_logits, refined_logits]
+    mock_ort_session.return_value = mock_session
+
+    tagger = WD14OnnxTagger(model_source="predefined", model_type="camie_v2")
+
+    # Verify expected Hugging Face filenames
+    from app.services.ai_tagging import get_app_models_dir
+
+    app_models_dir = get_app_models_dir()
+    mock_hf_download.assert_any_call(
+        repo_id="Camais03/camie-tagger-v2",
+        filename="camie-tagger-v2.onnx",
+        cache_dir=str(app_models_dir),
+    )
+    mock_hf_download.assert_any_call(
+        repo_id="Camais03/camie-tagger-v2",
+        filename="camie-tagger-v2-metadata.json",
+        cache_dir=str(app_models_dir),
+    )
+
+    # Verify ImageNet RGB NCHW preprocessing on pure red image
+    img = Image.new("RGB", (512, 512), (255, 0, 0))
+    processed = tagger.preprocess_image(img)
+    assert processed.shape == (1, 3, 512, 512)
+    assert processed.dtype == np.float32
+    # Channel 0 (R) should be (1.0 - 0.485) / 0.229 ≈ 2.2489
+    assert np.isclose(processed[0, 0, 0, 0], (1.0 - 0.485) / 0.229, atol=1e-4)
+    # Channel 2 (B) should be (0.0 - 0.406) / 0.225 ≈ -1.8044
+    assert np.isclose(processed[0, 2, 0, 0], (0.0 - 0.406) / 0.225, atol=1e-4)
+
+    # Verify tag_image picks refined_logits (outputs[1]) and separates general/character tags
+    general_tags, character_tags = tagger.tag_image(img, threshold=0.5)
+    assert general_tags == ["long hair"]
+    assert character_tags == ["hatsune miku"]
+
+
+@patch("onnxruntime.InferenceSession")
+def test_camie_flat_json_and_sigmoid_gating(mock_ort_session, tmp_path):
+    """Test flat Camie JSON schema ([name, cat_id, count]) and apply_sigmoid=False."""
+    import json
+    from app.services.ai_tagging import ModelSpec
+
+    onnx_file = tmp_path / "model.onnx"
+    meta_file = tmp_path / "tags.json"
+    onnx_file.write_bytes(b"dummy")
+    meta_file.write_text(
+        json.dumps(
+            {
+                "0": ["blue_sky", 0, 1000],
+                "1": ["saber_(fate)", 4, 500],
+                "2": ["fate/stay_night", 3, 400],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    mock_input = MagicMock()
+    mock_input.name = "input"
+    mock_input.shape = [1, 3, 512, 512]
+    mock_session = MagicMock()
+    mock_session.get_inputs.return_value = [mock_input]
+    # Already-sigmoided probabilities: 0.2 (below threshold), 0.8 (above threshold), 0.9 (copyright)
+    mock_session.run.return_value = [np.array([[0.2, 0.8, 0.9]], dtype=np.float32)]
+    mock_ort_session.return_value = mock_session
+
+    tagger = WD14OnnxTagger(model_source="local", custom_path=str(tmp_path))
+    tagger.spec = ModelSpec(
+        repo_id=str(tmp_path),
+        tags_format="camie_json",
+        color_order="rgb",
+        normalize="imagenet",
+        apply_sigmoid=False,
+    )
+
+    img = Image.new("RGB", (512, 512), (0, 0, 0))
+    general_tags, character_tags = tagger.tag_image(img, threshold=0.5)
+    # Without sigmoid, 0.2 stays < 0.5 (if sigmoid were double-applied, 0.2 would become 0.55 >= 0.5!)
+    assert general_tags == []
+    assert character_tags == ["saber (fate)"]
