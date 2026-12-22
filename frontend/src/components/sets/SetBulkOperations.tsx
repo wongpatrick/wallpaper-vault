@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import { Button } from '@mantine/core';
-import { IconArrowsExchange, IconGitMerge, IconUserEdit, IconTag, IconTrash } from '@tabler/icons-react';
+import { IconArrowsExchange, IconGitMerge, IconUserEdit, IconTag, IconTrash, IconSparkles } from '@tabler/icons-react';
 import { useAppNotifications } from '../../hooks/useAppNotifications';
 import { FloatingSelectionBar } from '../ui/FloatingSelectionBar';
 import { SetBulkEditModal } from './SetBulkEditModal';
@@ -14,7 +14,8 @@ import { TransferModal } from '../transfer/TransferModal';
 import { 
     useBulkUpdateSetsApiSetsBulkUpdatePost, 
     useBulkDeleteSetsApiSetsBulkDeletePost, 
-    useMergeSetsApiSetsMergePost 
+    useMergeSetsApiSetsMergePost,
+    useBulkAutoTagSetsApiSetsBulkAutoTagPost
 } from '../../api/generated/sets/sets';
 import type { SetUpdate, BulkOperationMode, Set as SetModel } from '../../api/model';
 
@@ -41,6 +42,33 @@ export function SetBulkOperations({
     const bulkUpdateMutation = useBulkUpdateSetsApiSetsBulkUpdatePost();
     const bulkDeleteMutation = useBulkDeleteSetsApiSetsBulkDeletePost();
     const mergeMutation = useMergeSetsApiSetsMergePost();
+    const bulkAutoTagMutation = useBulkAutoTagSetsApiSetsBulkAutoTagPost();
+
+    const handleBulkAutoTag = async () => {
+        const ids = Array.from(selectedIds);
+        if (ids.length === 0) return;
+        try {
+            await bulkAutoTagMutation.mutateAsync({
+                data: { set_ids: ids }
+            });
+            showNotification({
+                title: 'Auto-Tag Queued',
+                message: `AI auto-tagging started for ${ids.length} set${ids.length === 1 ? '' : 's'}. Track progress in the task queue.`,
+                color: 'teal',
+            });
+            clearSelection();
+            refetch();
+        } catch (err) {
+            console.error('Bulk auto-tag failed:', err);
+            const axiosError = err as { response?: { data?: { detail?: string } } };
+            const message = axiosError.response?.data?.detail || 'Failed to queue bulk auto-tagging. Please try again.';
+            showNotification({
+                title: 'Error',
+                message: typeof message === 'string' ? message : 'Failed to queue bulk auto-tagging. Please try again.',
+                color: 'red',
+            });
+        }
+    };
 
     const handleBulkConfirm = async (data: SetUpdate, mode: BulkOperationMode) => {
         const ids = Array.from(selectedIds);
@@ -157,6 +185,17 @@ export function SetBulkOperations({
                     onClick={() => setModalType('tags')}
                 >
                     Tags
+                </Button>
+                <Button
+                    size="xs"
+                    variant="light"
+                    color="teal"
+                    leftSection={<IconSparkles size={14} />}
+                    radius="xl"
+                    loading={bulkAutoTagMutation.isPending}
+                    onClick={handleBulkAutoTag}
+                >
+                    Auto-Tag
                 </Button>
                 <Button 
                     size="xs" 

@@ -109,7 +109,7 @@ async def recalculate_set_rollup_tags(
     await db.flush()
 
 
-async def get_sets(db: AsyncSession, skip: int = 0, limit: int = 100, search: Optional[str] = None, creator_type: Optional[str] = None, sort_by: Optional[str] = "id", sort_dir: Optional[str] = "desc", tag: Optional[str] = None, character: Optional[list[str]] = None, franchise: Optional[list[str]] = None) -> tuple[list[Set], int]:
+async def get_sets(db: AsyncSession, skip: int = 0, limit: int = 100, search: Optional[str] = None, creator_type: Optional[str] = None, sort_by: Optional[str] = "id", sort_dir: Optional[str] = "desc", tag: Optional[str] = None, character: Optional[list[str]] = None, franchise: Optional[list[str]] = None, untagged: Optional[bool] = None) -> tuple[list[Set], int]:
     """Retrieves a paginated list of sets, with optional filtering.
 
     Args:
@@ -118,6 +118,7 @@ async def get_sets(db: AsyncSession, skip: int = 0, limit: int = 100, search: Op
         limit: Maximum number of records to return.
         search: Optional search term matching title or creator names.
         creator_type: Optional creator type filter.
+        untagged: If True, only sets with no tags; if False, only sets with at least one tag.
 
     Returns:
         A tuple containing a list of Set objects and the total match count.
@@ -134,6 +135,10 @@ async def get_sets(db: AsyncSession, skip: int = 0, limit: int = 100, search: Op
         query = query.filter(Set.characters.any(Character.name.in_(character)))
     if franchise:
         query = query.filter(Set.characters.any(Character.franchise.has(Franchise.name.in_(franchise))))
+    if untagged is True:
+        query = query.filter(~Set.tags.any())
+    elif untagged is False:
+        query = query.filter(Set.tags.any())
     if search:
         query = query.filter(
             or_(

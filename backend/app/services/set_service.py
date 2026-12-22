@@ -19,7 +19,9 @@ from app.services.set_filesystem_service import (
 )
 from app.services.set_tagging_service import (
     auto_tag_set,
+    bulk_auto_tag_sets,
     run_auto_tag_set_background,
+    run_bulk_auto_tag_sets_background,
 )
 
 __all__ = [
@@ -32,7 +34,9 @@ __all__ = [
     "check_and_clear_stale_thumbnails",
     "resync_set",
     "auto_tag_set",
+    "bulk_auto_tag_sets",
     "run_auto_tag_set_background",
+    "run_bulk_auto_tag_sets_background",
     "delete_set",
     "bulk_delete_sets",
 ]

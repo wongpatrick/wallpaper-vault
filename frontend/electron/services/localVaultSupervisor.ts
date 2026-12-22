@@ -18,6 +18,7 @@ const HEALTH_POLL_INTERVAL_MS = 500;
 const HEALTH_PING_TIMEOUT_MS = 1500;
 const HTTP_STATUS_OK = 200;
 const EXIT_REASON_WAIT_MS = 1000;
+const GRACEFUL_KILL_TIMEOUT_MS = 3000;
 const LOCK_CONFLICT_STDERR_MARKER = 'Vault is already open by another process';
 
 export type LocalVaultRuntimeStatus = 'starting' | 'online' | 'offline' | 'folder-missing' | 'error';
@@ -43,10 +44,17 @@ function killProcessTree(child: ChildProcess): void {
     if (!pid) return;
     try {
         if (process.platform === 'win32') {
-            spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+            const graceful = spawnSync('taskkill', ['/PID', String(pid), '/T'], {
                 stdio: 'ignore',
                 windowsHide: true,
+                timeout: GRACEFUL_KILL_TIMEOUT_MS,
             });
+            if (graceful.status !== 0) {
+                spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+                    stdio: 'ignore',
+                    windowsHide: true,
+                });
+            }
         } else {
             child.kill('SIGTERM');
         }
@@ -206,6 +214,7 @@ export class LocalVaultSupervisor {
         const env: NodeJS.ProcessEnv = {
             ...process.env,
             VAULT_DIR: resolvedDir,
+            PARENT_PID: String(process.pid),
             // Explicitly blank API_KEY so pydantic-settings does not load backend/.env's API_KEY
             API_KEY: '',
         };

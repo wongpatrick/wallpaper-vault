@@ -235,3 +235,77 @@ async def run_auto_tag_set_background(set_id: int, task_id: str) -> None:
                 task_id=task_id,
                 error=str(e),
             )
+
+
+async def bulk_auto_tag_sets(
+    db: AsyncSession, set_ids: list[int], task_id: Optional[str] = None
+) -> None:
+    """Sequentially runs AI auto-tagging across multiple sets under a single task."""
+    total_sets = len(set_ids)
+    if task_id:
+        await tasks.update_task(
+            db,
+            task_id,
+            status=TaskStatus.PROCESSING,
+            progress=0,
+            total=total_sets,
+        )
+
+    errors: list[str] = []
+    for index, set_id in enumerate(set_ids):
+        try:
+            result = await auto_tag_set(db, set_id=set_id, task_id=None)
+            if result is None:
+                logger.warning(
+                    "Set not found during bulk auto-tag",
+                    set_id=set_id,
+                    task_id=task_id,
+                )
+        except Exception as err:
+            await db.rollback()
+            logger.error(
+                "Failed auto-tagging set during bulk run",
+                set_id=set_id,
+                task_id=task_id,
+                error=str(err),
+            )
+            errors.append(f"Set {set_id}: {err}")
+
+        if task_id:
+            await tasks.update_task(db, task_id, progress=index + 1, total=total_sets)
+
+    if task_id:
+        if errors and len(errors) == total_sets:
+            await tasks.update_task(
+                db,
+                task_id,
+                status=TaskStatus.ERROR,
+                progress=total_sets,
+                total=total_sets,
+                error_message="; ".join(errors[:3]),
+            )
+        else:
+            await tasks.update_task(
+                db,
+                task_id,
+                status=TaskStatus.COMPLETED,
+                progress=total_sets,
+                total=total_sets,
+            )
+
+
+async def run_bulk_auto_tag_sets_background(set_ids: list[int], task_id: str) -> None:
+    """Background task to run AI auto-tagging sequentially across multiple sets."""
+    async with SessionLocal() as db:
+        try:
+            await bulk_auto_tag_sets(db, set_ids=set_ids, task_id=task_id)
+        except Exception as e:
+            logger.error(
+                "Background bulk auto-tagging sets task failed",
+                set_ids=set_ids,
+                task_id=task_id,
+                error=str(e),
+            )
+            await tasks.update_task(
+                db, task_id, status=TaskStatus.ERROR, error_message=str(e)
+            )

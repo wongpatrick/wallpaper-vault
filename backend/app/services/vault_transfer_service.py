@@ -20,7 +20,7 @@ from sqlalchemy.orm import selectinload
 from app.api.thumbnails import SIZE_WIDTHS, _generate_thumbnail_file
 from app.core.aspect_ratio import get_aspect_ratio_labels
 from app.core.color_utils import get_color_bucket
-from app.core.constants import THUMBS_DIR
+from app.core.constants import get_thumbs_dir
 from app.core.enums import ImageRating
 from app.core.exceptions import AppError, FileSystemError, ResourceNotFoundError
 from app.core.image_analysis import calculate_dominant_color, calculate_phash, hamming_distance_hex
@@ -446,11 +446,12 @@ async def ingest_image(
 
 def _warm_thumbnails_sync(image_entries: list[tuple[int, Path]]) -> None:
     """Generate cached thumbnails for newly transferred images in a background thread."""
+    thumbs_dir = get_thumbs_dir()
     for image_id, file_path in image_entries:
         if not file_path.exists():
             continue
         for size_name, target_width in SIZE_WIDTHS.items():
-            thumb_path = THUMBS_DIR / f"{image_id}_{size_name}.jpg"
+            thumb_path = thumbs_dir / f"{image_id}_{size_name}.jpg"
             if not thumb_path.exists():
                 _generate_thumbnail_file(file_path, thumb_path, target_width)
 

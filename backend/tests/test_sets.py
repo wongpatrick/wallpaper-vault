@@ -545,5 +545,74 @@ async def test_bulk_delete_sets_folder_cleanup_success(client: AsyncClient, temp
     assert not thumb_file2.exists()
 
 
+@pytest.mark.asyncio
+async def test_filter_sets_untagged(client: AsyncClient, temp_vault: Path):
+    """Test filtering sets by untagged=true/false matches dashboard missing_tags alert."""
+    await client.post(
+        "/api/sets/",
+        json={"title": "Tagged Set", "tags": ["nature"], "local_path": str(temp_vault / "tagged")},
+    )
+    untagged_resp = await client.post(
+        "/api/sets/",
+        json={"title": "Untagged Set", "local_path": str(temp_vault / "untagged")},
+    )
+    untagged_id = untagged_resp.json()["id"]
+
+    # untagged=true returns only untagged sets
+    resp_true = await client.get("/api/sets/?untagged=true")
+    assert resp_true.status_code == 200
+    data_true = resp_true.json()
+    assert data_true["total"] == 1
+    assert data_true["items"][0]["id"] == untagged_id
+    assert data_true["items"][0]["title"] == "Untagged Set"
+
+    # untagged=false returns only tagged sets
+    resp_false = await client.get("/api/sets/?untagged=false")
+    assert resp_false.status_code == 200
+    data_false = resp_false.json()
+    assert data_false["total"] == 1
+    assert data_false["items"][0]["title"] == "Tagged Set"
+
+    # Matches dashboard missing_tags alert count
+    dash_resp = await client.get("/api/dashboard/")
+    assert dash_resp.status_code == 200
+    alerts = dash_resp.json()["health_alerts"]
+    missing_tags_alert = next((a for a in alerts if a["id"] == "missing_tags"), None)
+    assert missing_tags_alert is not None
+    assert missing_tags_alert["count"] == data_true["total"]
+
+
+@pytest.mark.asyncio
+async def test_bulk_auto_tag_sets_endpoint(client: AsyncClient, temp_vault: Path, monkeypatch):
+    """Test POST /api/sets/bulk-auto-tag queues one background task and deduplicates IDs."""
+    called_with = {}
+
+    async def fake_bg_task(set_ids: list[int], task_id: str) -> None:
+        called_with["set_ids"] = set_ids
+        called_with["task_id"] = task_id
+
+    from app.services import set_service
+    monkeypatch.setattr(set_service, "run_bulk_auto_tag_sets_background", fake_bg_task)
+
+    s1 = await client.post("/api/sets/", json={"title": "Bulk Tag 1", "local_path": str(temp_vault / "bt1")})
+    s2 = await client.post("/api/sets/", json={"title": "Bulk Tag 2", "local_path": str(temp_vault / "bt2")})
+    id1, id2 = s1.json()["id"], s2.json()["id"]
+
+    resp = await client.post("/api/sets/bulk-auto-tag", json={"set_ids": [id1, id2, id1]})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "accepted"
+    assert body["task_id"].startswith("autotag-bulk")
+    assert called_with["set_ids"] == [id1, id2]
+    assert called_with["task_id"] == body["task_id"]
+
+
+@pytest.mark.asyncio
+async def test_bulk_auto_tag_sets_empty_validation(client: AsyncClient):
+    """Test POST /api/sets/bulk-auto-tag rejects empty set_ids list."""
+    resp = await client.post("/api/sets/bulk-auto-tag", json={"set_ids": []})
+    assert resp.status_code == 422
+
+
 
 
