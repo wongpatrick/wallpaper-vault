@@ -12,6 +12,7 @@ export function useSetFilters(clearSelection: () => void) {
     const typeFilter = searchParams.get('type') || null;
     const characterFilter = searchParams.get('character') || undefined;
     const franchiseFilter = searchParams.get('franchise') || undefined;
+    const untaggedOnly = searchParams.get('filter') === 'untagged';
     const sortBy = searchParams.get('sort_by') || 'date_added';
     const sortDir = (searchParams.get('sort_dir') as 'asc' | 'desc') || 'desc';
 
@@ -57,16 +58,29 @@ export function useSetFilters(clearSelection: () => void) {
         clearSelection();
     };
 
+    const handleUntaggedChange = (val: boolean) => {
+        setSearchParams(prev => {
+            const next = new URLSearchParams(prev);
+            if (val) next.set('filter', 'untagged');
+            else next.delete('filter');
+            next.delete('page');
+            return next;
+        }, { replace: true });
+        clearSelection();
+    };
+
     return {
         view,
         typeFilter,
         characterFilter,
         franchiseFilter,
+        untaggedOnly,
         sortBy,
         sortDir,
         handleViewChange,
         handleTypeChange,
         handleCharacterChange,
-        handleFranchiseChange
+        handleFranchiseChange,
+        handleUntaggedChange
     };
 }

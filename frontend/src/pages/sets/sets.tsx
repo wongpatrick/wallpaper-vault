@@ -5,7 +5,7 @@
  */
 import { useState, useCallback, useMemo } from 'react';
 import { Title, Text, Container, Loader, Center, Alert, Stack, Group, Box, Overlay, Button } from '@mantine/core';
-import { IconAlertCircle, IconCheck } from '@tabler/icons-react';
+import { IconAlertCircle, IconCheck, IconTagOff } from '@tabler/icons-react';
 import { useMultiVaultSets } from '../../hooks/useMultiVaultQuery';
 import { AggregatedVaultBanner } from '../../components/vault/AggregatedVaultBanner';
 import { CreateSetModal } from '../../components/sets/CreateSetModal';
@@ -51,12 +51,14 @@ export default function Sets() {
         typeFilter,
         characterFilter,
         franchiseFilter,
+        untaggedOnly,
         sortBy,
         sortDir,
         handleViewChange,
         handleTypeChange,
         handleCharacterChange,
-        handleFranchiseChange
+        handleFranchiseChange,
+        handleUntaggedChange
     } = useSetFilters(clearSelection);
 
     const { 
@@ -77,6 +79,7 @@ export default function Sets() {
         creator_type: typeFilter || undefined,
         character: characterFilter ? [characterFilter] : undefined,
         franchise: franchiseFilter ? [franchiseFilter] : undefined,
+        untagged: untaggedOnly ? true : undefined,
         sort_by: sortBy,
         sort_dir: sortDir
     });
@@ -143,9 +146,50 @@ export default function Sets() {
                 onFranchiseChange={handleFranchiseChange}
                 typeFilter={typeFilter}
                 onTypeChange={handleTypeChange}
+                untaggedOnly={untaggedOnly}
+                onUntaggedChange={handleUntaggedChange}
                 view={view}
                 onViewChange={handleViewChange}
             />
+
+            {untaggedOnly && (
+                <Alert
+                    mb="md"
+                    variant="light"
+                    color="orange"
+                    icon={<IconTagOff size="1rem" />}
+                    title={`Showing untagged sets (${totalCount})`}
+                >
+                    <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                        <Text size="sm">
+                            Select sets below to bulk edit tags or run AI Auto-Tag to resolve them.
+                        </Text>
+                        <Group gap="xs">
+                            {sets.length > 0 && (
+                                <Button
+                                    variant="light"
+                                    color="orange"
+                                    size="xs"
+                                    onClick={() => {
+                                        if (!selectionMode) enterSelectionMode();
+                                        selectAll(sets.map(s => s.id));
+                                    }}
+                                >
+                                    Select all on this page
+                                </Button>
+                            )}
+                            <Button
+                                variant="subtle"
+                                color="gray"
+                                size="xs"
+                                onClick={() => handleUntaggedChange(false)}
+                            >
+                                Clear filter
+                            </Button>
+                        </Group>
+                    </Group>
+                </Alert>
+            )}
             
             <Box style={{ position: 'relative', minHeight: 400 }}>
                  {/* Initial Loading */}
