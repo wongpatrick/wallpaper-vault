@@ -42,8 +42,21 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 let mainWindow: BrowserWindow | null = null;
 let isQuitting = false;
+let hasShutdown = false;
 let vaultRegistryManager: VaultRegistryManager | null = null;
 const localVaultSupervisor = new LocalVaultSupervisor();
+
+function shutdownServices(): void {
+    if (hasShutdown) return;
+    hasShutdown = true;
+    isQuitting = true;
+    localVaultSupervisor.stopAll();
+    backendManager.kill();
+    rotationCoordinator.stop();
+    trayManager.destroy();
+    vaultRegistryManager?.stopHealthMonitoring();
+    psDaemon.kill();
+}
 
 if (process.platform === 'win32') {
     app.setAppUserModelId('com.wallpaper-vault.app');
@@ -131,8 +144,7 @@ function createWindow() {
 
     mainWindow.on('close', async (event) => {
         if (process.env.NODE_ENV === 'test') {
-            isQuitting = true;
-            backendManager.kill();
+            shutdownServices();
             app.exit(0);
             return false;
         }
@@ -151,8 +163,7 @@ function createWindow() {
             }
 
             if (closeBehavior === 'exit') {
-                isQuitting = true;
-                backendManager.kill();
+                shutdownServices();
                 app.quit();
                 return false;
             }
@@ -514,13 +525,21 @@ ipcMain.handle('set-wallpaper', async (_event, { imageId, monitorIndex, style })
 });
 
 app.on('before-quit', () => {
-    isQuitting = true;
+    shutdownServices();
+});
+
+process.on('SIGINT', () => {
+    shutdownServices();
+    process.exit(0);
+});
+
+process.on('SIGTERM', () => {
+    shutdownServices();
+    process.exit(0);
+});
+
+process.on('exit', () => {
     localVaultSupervisor.stopAll();
-    backendManager.kill();
-    rotationCoordinator.stop();
-    trayManager.destroy();
-    vaultRegistryManager?.stopHealthMonitoring();
-    psDaemon.kill();
 });
 
 app.whenReady().then(async () => {

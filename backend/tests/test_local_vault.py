@@ -153,3 +153,63 @@ def test_vault_lock_takes_over_stale_dead_pid(tmp_path: Path, monkeypatch: pytes
     data = json.loads(lock_path.read_text(encoding="utf-8"))
     assert data["pid"] == os.getpid()
     release_vault_lock(lock_path)
+
+
+def test_parse_parent_pid():
+    from app.main import parse_parent_pid
+
+    assert parse_parent_pid(None) is None
+    assert parse_parent_pid("") is None
+    assert parse_parent_pid("   ") is None
+    assert parse_parent_pid("abc") is None
+    assert parse_parent_pid("0") is None
+    assert parse_parent_pid("-12") is None
+    assert parse_parent_pid("12345") == 12345
+    assert parse_parent_pid(" 42 ") == 42
+
+
+@pytest.mark.asyncio
+async def test_watch_parent_pid_triggers_callback_on_dead_parent(monkeypatch: pytest.MonkeyPatch):
+    from app.main import watch_parent_pid
+
+    checks = iter([True, False])
+    triggered = False
+
+    monkeypatch.setattr("app.main.is_pid_alive", lambda _pid: next(checks))
+
+    def on_exit():
+        nonlocal triggered
+        triggered = True
+
+    await watch_parent_pid(parent_pid=99999, poll_interval=0.01, on_parent_exit=on_exit)
+    assert triggered is True
+
+
+@pytest.mark.asyncio
+async def test_watch_parent_pid_releases_lock_before_signal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import app.main as main_mod
+
+    lock_path = tmp_path / ".wallpaper-vault" / "vault.lock"
+    acquire_vault_lock(lock_path)
+    assert lock_path.exists()
+
+    signalled = False
+    monkeypatch.setattr("app.main.is_pid_alive", lambda _pid: False)
+    monkeypatch.setattr(main_mod.sys, "platform", "win32")
+
+    def fake_raise_signal(_sig):
+        nonlocal signalled
+        # Lock should already be released before signal is raised on Windows
+        assert not lock_path.exists()
+        signalled = True
+
+    monkeypatch.setattr(main_mod.signal, "raise_signal", fake_raise_signal)
+
+    await main_mod.watch_parent_pid(
+        parent_pid=99999,
+        lock_path=lock_path,
+        lock_acquired=True,
+        poll_interval=0.01,
+    )
+    assert signalled is True
+    assert not lock_path.exists()
