@@ -135,3 +135,6 @@ class SetMerge(BaseModel):
 class AutoTagResponse(BaseModel):
     task_id: str = Field(..., description="Unique UUID for the background auto-tagging task.")
     status: str = Field(..., description="Current status of the task.")
+
+class BulkAutoTagRequest(BaseModel):
+    set_ids: list[int] = Field(..., min_length=1, description="List of set IDs to auto-tag sequentially.")

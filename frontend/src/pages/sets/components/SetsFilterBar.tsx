@@ -3,8 +3,8 @@
  * Module: Sets Filter Bar
  * Description: Search, character, franchise, creator type, sort, and list/grid layout toggle controls for Sets page.
  */
-import { Group, Stack, Text, TextInput, Select, SegmentedControl, Center } from '@mantine/core';
-import { IconSearch, IconFilter, IconList, IconLayoutGrid } from '@tabler/icons-react';
+import { Group, Stack, Text, TextInput, Select, SegmentedControl, Center, Chip } from '@mantine/core';
+import { IconSearch, IconFilter, IconList, IconLayoutGrid, IconTagOff } from '@tabler/icons-react';
 import { CharacterAutocompleteInput } from '../../../components/ui/CharacterAutocompleteInput';
 import { FranchiseAutocompleteInput } from '../../../components/ui/FranchiseAutocompleteInput';
 import { SortControl } from '../../../components/ui/SortControl';
@@ -19,6 +19,8 @@ export interface SetsFilterBarProps {
     onFranchiseChange: (value: string | null) => void;
     typeFilter: string | null;
     onTypeChange: (value: string | null) => void;
+    untaggedOnly: boolean;
+    onUntaggedChange: (value: boolean) => void;
     view: string;
     onViewChange: (value: string) => void;
 }
@@ -32,6 +34,8 @@ export function SetsFilterBar({
     onFranchiseChange,
     typeFilter,
     onTypeChange,
+    untaggedOnly,
+    onUntaggedChange,
     view,
     onViewChange
 }: SetsFilterBarProps) {
@@ -72,6 +76,19 @@ export function SetsFilterBar({
                     value={typeFilter}
                     onChange={onTypeChange}
                 />
+            </Stack>
+            <Stack gap={4}>
+                <Text size="xs" fw={700} c="dimmed" ml={4}>Tags</Text>
+                <Chip
+                    checked={untaggedOnly}
+                    onChange={onUntaggedChange}
+                    variant="light"
+                    color="orange"
+                    size="sm"
+                    icon={<IconTagOff size={14} />}
+                >
+                    Untagged only
+                </Chip>
             </Stack>
             <Group gap="xs">
                 <SortControl 

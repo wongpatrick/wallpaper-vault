@@ -11,7 +11,7 @@ from app.api.deps import PaginationParams, pagination_params
 from app.crud import set as crud_set
 
 from app.services import set_service
-from app.schemas.set import Set, SetCreate, SetImport, BatchImportRequest, BatchImportResponse, SetUpdate, SetPage, SetBulkUpdate, SetMerge, AutoTagResponse
+from app.schemas.set import Set, SetCreate, SetImport, BatchImportRequest, BatchImportResponse, SetUpdate, SetPage, SetBulkUpdate, SetMerge, AutoTagResponse, BulkAutoTagRequest
 from app.core import tasks
 from app.core.enums import TaskStatus
 from app.core.exceptions import AppError
@@ -121,6 +121,7 @@ async def read_sets(
         tag: Optional[str] = Query(None, description="Filter by tag"),
         character: Optional[list[str]] = Query(None, description="Filter by character names"),
         franchise: Optional[list[str]] = Query(None, description="Filter by franchise names"),
+        untagged: Optional[bool] = Query(None, description="Filter sets by whether they have no tags assigned"),
         sort_by: Optional[str] = Query("created_at", description="Sort field (created_at, date_added, title, image_count)"),
         sort_dir: Optional[str] = Query("desc", description="Sort direction (asc, desc)"),
         db: AsyncSession = Depends(get_db)
@@ -128,7 +129,8 @@ async def read_sets(
     """Retrieve a paginated list of sets with optional filtering and sorting."""
     sets, total = await crud_set.get_sets(
         db, skip=pagination.skip, limit=pagination.limit, search=search, creator_type=creator_type,
-        sort_by=sort_by, sort_dir=sort_dir, tag=tag, character=character, franchise=franchise
+        sort_by=sort_by, sort_dir=sort_dir, tag=tag, character=character, franchise=franchise,
+        untagged=untagged
     )
     return SetPage(items=sets, total=total, skip=pagination.skip, limit=pagination.limit)
 
@@ -196,6 +198,23 @@ async def bulk_delete_sets(
             status_code=400,
             detail=f"Failed to delete sets: {str(e)}"
         )
+
+@router.post("/bulk-auto-tag", response_model=AutoTagResponse)
+async def bulk_auto_tag_sets(
+    bulk_in: BulkAutoTagRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db)
+) -> AutoTagResponse:
+    """
+    Queue AI auto-tagging sequentially across multiple sets in a single background task.
+    """
+    unique_ids = list(dict.fromkeys(bulk_in.set_ids))
+    task_id = await tasks.create_task(db_session=db, status=TaskStatus.ACCEPTED, prefix="autotag-bulk")
+    background_tasks.add_task(set_service.run_bulk_auto_tag_sets_background, unique_ids, task_id)
+
+    logger.info("Queued bulk auto-tagging task for sets", count=len(unique_ids), task_id=task_id)
+    return AutoTagResponse(task_id=task_id, status=TaskStatus.ACCEPTED)
+
 
 @router.post("/{set_id}/resync", response_model=Set)
 async def resync_set(
