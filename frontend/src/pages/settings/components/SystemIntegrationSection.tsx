@@ -51,6 +51,11 @@ export function SystemIntegrationSection({ form }: SystemIntegrationSectionProps
                             placeholder="8000"
                             {...form.getInputProps(SETTING_KEYS.BACKEND_PORT)}
                         />
+                        <Switch
+                            label="Developer Mode"
+                            description="Allow opening DevTools (F12 / Ctrl+Shift+I) in packaged builds. Always enabled in development."
+                            {...form.getInputProps(SETTING_KEYS.DEV_MODE, { type: 'checkbox' })}
+                        />
                     </>
                 )}
             </Stack>
