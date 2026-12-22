@@ -194,28 +194,39 @@ function createWindow() {
         return false;
     });
 
+    registerDevToolsShortcut(mainWindow);
+
+    void readWindowSettings().then((settings) => {
+        devModeEnabled = settings.devMode === true;
+    }).catch(() => {
+        // Leave disabled on error
+    });
+
     if (process.env.VITE_DEV_SERVER_URL) {
         void mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
-
-        mainWindow.webContents.on('before-input-event', (event, input) => {
-            if (input.type === 'keyDown') {
-                const isDevToolsShortcut =
-                    input.key === 'F12' ||
-                    (input.control && input.shift && input.key.toLowerCase() === 'i') ||
-                    (input.meta && input.alt && input.key.toLowerCase() === 'i');
-
-                if (isDevToolsShortcut) {
-                    mainWindow?.webContents.toggleDevTools();
-                    event.preventDefault();
-                }
-            }
-        });
     } else {
         void mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
     }
 }
 
-// Register IPC handlers
+let devModeEnabled = false;
+
+function registerDevToolsShortcut(win: BrowserWindow) {
+    win.webContents.on('before-input-event', (event, input) => {
+        if (input.type !== 'keyDown') return;
+        if (!process.env.VITE_DEV_SERVER_URL && !devModeEnabled) return;
+
+        const isDevToolsShortcut =
+            input.key === 'F12' ||
+            (input.control && input.shift && input.key.toLowerCase() === 'i') ||
+            (input.meta && input.alt && input.key.toLowerCase() === 'i');
+
+        if (isDevToolsShortcut) {
+            win.webContents.toggleDevTools();
+            event.preventDefault();
+        }
+    });
+}
 ipcMain.handle('open-directory', async () => {
     if (!mainWindow) return null;
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
@@ -295,6 +306,29 @@ ipcMain.handle('set-close-behavior', async (_event, behavior: 'minimize' | 'exit
         return true;
     } catch (err) {
         console.error('Failed to save close behavior:', err);
+        return false;
+    }
+});
+
+ipcMain.handle('get-dev-mode', async () => {
+    try {
+        const settings = await readWindowSettings();
+        devModeEnabled = settings.devMode === true;
+        return devModeEnabled;
+    } catch {
+        return false;
+    }
+});
+
+ipcMain.handle('set-dev-mode', async (_event, enabled: boolean) => {
+    try {
+        const settings = await readWindowSettings();
+        settings.devMode = enabled;
+        await writeWindowSettings(settings);
+        devModeEnabled = enabled;
+        return true;
+    } catch (err) {
+        console.error('Failed to save dev mode setting:', err);
         return false;
     }
 });

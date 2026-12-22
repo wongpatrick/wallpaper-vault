@@ -62,6 +62,8 @@ export interface ElectronWindowAPI {
     isMaximized: () => Promise<boolean>;
     getCloseBehavior: () => Promise<'minimize' | 'exit'>;
     setCloseBehavior: (behavior: 'minimize' | 'exit') => Promise<boolean>;
+    getDevMode: () => Promise<boolean>;
+    setDevMode: (enabled: boolean) => Promise<boolean>;
     getLoginSettings: () => Promise<boolean>;
     setLoginSettings: (openAtLogin: boolean) => Promise<boolean>;
     onWindowMaximizedChange: (callback: (isMaximized: boolean) => void) => () => void;
