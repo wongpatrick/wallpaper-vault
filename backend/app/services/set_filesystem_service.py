@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.core.aspect_ratio import get_aspect_ratio_labels
-from app.core.constants import THUMBS_DIR
+from app.core.constants import get_thumbs_dir
 from app.core.crop import load_image
 from app.core.enums import ImageRating
 from app.core.exceptions import FileSystemError
@@ -24,6 +24,7 @@ from app.core.utils import sanitize_filename
 from app.crud import set as crud_set
 from app.models.image import Image
 from app.models.set import Set
+from app.services.image_service import delete_image_thumbnails
 
 logger = structlog.get_logger(__name__)
 
@@ -197,7 +198,7 @@ async def resync_set(db: AsyncSession, set_id: int) -> Optional[Set]:
     ]
     if images_info:
         await anyio.to_thread.run_sync(
-            check_and_clear_stale_thumbnails, images_info, THUMBS_DIR
+            check_and_clear_stale_thumbnails, images_info, get_thumbs_dir()
         )
 
     folder_path = anyio.Path(db_set.local_path)
@@ -297,6 +298,8 @@ async def resync_set(db: AsyncSession, set_id: int) -> Optional[Set]:
         db.add(new_img)
 
     for ghost in missing_records:
+        if ghost.id:
+            delete_image_thumbnails(ghost.id)
         await db.delete(ghost)
 
     await db.commit()
