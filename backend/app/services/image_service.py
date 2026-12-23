@@ -223,8 +223,12 @@ async def crop_image(
     from pathlib import Path
     import anyio
     from app.core.crop import compute_saliency_map, best_crop_coords, compute_focal_point, save_image
+    from app.core.face_config import load_face_detection_config
+    from app.core.face_detection import detect_faces
     from app.services.audit_service import calculate_phash, calculate_dominant_color
     from app.crud.image import get_image as crud_get_image
+
+    face_cfg = await load_face_detection_config(db)
     
     # 1. Fetch original image record
     db_image = await crud_get_image(db, image_id)
@@ -282,10 +286,15 @@ async def crop_image(
         cw_s = max(1, min(cw_s, W_s))
         ch_s = max(1, min(ch_s, H_s))
         
-        # Saliency map
+        # Saliency map (+ optional face detection)
         img_gray = cv2.cvtColor(img_for_sal, cv2.COLOR_BGR2GRAY)
         sal_map = compute_saliency_map(img_gray)
-        x_s, y_s = best_crop_coords(W_s, H_s, cw_s, ch_s, sal_map)
+        face_boxes = (
+            await anyio.to_thread.run_sync(detect_faces, img_for_sal, face_cfg.mode)
+            if face_cfg.enabled
+            else None
+        )
+        x_s, y_s = best_crop_coords(W_s, H_s, cw_s, ch_s, sal_map, face_boxes=face_boxes)
         
         # Scale back to original
         if scale < 1.0:
@@ -343,7 +352,12 @@ async def crop_image(
         # Re-calculate image properties
         db_image.phash = await anyio.to_thread.run_sync(calculate_phash, original_path)
         db_image.dominant_color = await anyio.to_thread.run_sync(calculate_dominant_color, original_path)
-        fx, fy = await anyio.to_thread.run_sync(compute_focal_point, cropped_img)
+        fx, fy = await anyio.to_thread.run_sync(
+            compute_focal_point,
+            cropped_img,
+            face_cfg.enabled,
+            face_cfg.mode,
+        )
         db_image.focal_point_x = fx
         db_image.focal_point_y = fy
         
@@ -412,7 +426,12 @@ async def crop_image(
         
         phash = await anyio.to_thread.run_sync(calculate_phash, new_path)
         dominant_color = await anyio.to_thread.run_sync(calculate_dominant_color, new_path)
-        fx, fy = await anyio.to_thread.run_sync(compute_focal_point, cropped_img)
+        fx, fy = await anyio.to_thread.run_sync(
+            compute_focal_point,
+            cropped_img,
+            face_cfg.enabled,
+            face_cfg.mode,
+        )
         
         # Create database entry copying original rating and notes
         new_db_image = Image(

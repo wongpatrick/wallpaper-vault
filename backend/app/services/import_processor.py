@@ -23,6 +23,7 @@ from app.core.crop import (
     load_image,
     process_image,
 )
+from app.core.face_config import load_face_detection_config
 from app.core.enums import ImageRating, TaskStatus
 from app.core.image_analysis import calculate_dominant_color, calculate_phash
 from app.core.log_utils import safe_log_val as _safe_log_val
@@ -104,6 +105,7 @@ async def execute_import_item(
 
     try:
         ai_config = await get_ai_tagging_config(db)
+        face_cfg = await load_face_detection_config(db)
 
         logger.info(
             "Executing import item with AI auto-tagging config",
@@ -163,6 +165,7 @@ async def execute_import_item(
         image_paths = collect_image_paths(item.source_path, recursive=True)
         db_images = []
         all_detected_characters = set()
+        face_cfg = await load_face_detection_config(db)
 
         processed_in_item = 0
         try:
@@ -181,6 +184,8 @@ async def execute_import_item(
                     vert_ar=v_ratio,
                     horz_label=h_label,
                     vert_label=v_label,
+                    use_face_detection=face_cfg.enabled,
+                    face_detection_mode=face_cfg.mode,
                 )
 
                 if ok:
@@ -196,7 +201,11 @@ async def execute_import_item(
                             else v_label
                         )
 
-                        fx, fy = compute_focal_point(img_data)
+                        fx, fy = compute_focal_point(
+                            img_data,
+                            use_face_detection=face_cfg.enabled,
+                            face_detection_mode=face_cfg.mode,
+                        )
 
                         image_tags_list, image_characters_list = (
                             await tag_image_file(
@@ -642,6 +651,7 @@ async def _import_images_background_task_impl(
 
         db_images = []
         all_detected_characters = set()
+        face_cfg = await load_face_detection_config(db)
 
         for idx, file_info in enumerate(all_import_files):
             if task_id and tasks.is_task_cancelled(task_id):
@@ -668,6 +678,8 @@ async def _import_images_background_task_impl(
                 vert_ar=v_ratio,
                 horz_label=h_label,
                 vert_label=v_label,
+                use_face_detection=face_cfg.enabled,
+                face_detection_mode=face_cfg.mode,
             )
 
             if ok:
@@ -682,7 +694,11 @@ async def _import_images_background_task_impl(
                         else v_label
                     )
 
-                    fx, fy = compute_focal_point(img_data)
+                    fx, fy = compute_focal_point(
+                        img_data,
+                        use_face_detection=face_cfg.enabled,
+                        face_detection_mode=face_cfg.mode,
+                    )
 
                     image_tags_set = set(global_tags)
                     if item_tags:

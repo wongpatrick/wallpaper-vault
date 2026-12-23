@@ -15,6 +15,8 @@ export const SETTING_KEYS = {
     AUTO_PARSE_PATH: 'auto_parse_path',
     HORIZONTAL_TARGET_RATIO: 'horizontal_target_ratio',
     VERTICAL_TARGET_RATIO: 'vertical_target_ratio',
+    FACE_DETECTION_ENABLED: 'face_detection_enabled',
+    FACE_DETECTION_MODE: 'face_detection_mode',
     START_ON_LOGIN: 'start_on_login',
     CLOSE_BEHAVIOR: 'close_behavior',
     DEV_MODE: 'dev_mode',
@@ -43,6 +45,8 @@ export interface SettingsForm {
     [SETTING_KEYS.AUTO_PARSE_PATH]: string;
     [SETTING_KEYS.HORIZONTAL_TARGET_RATIO]: string;
     [SETTING_KEYS.VERTICAL_TARGET_RATIO]: string;
+    [SETTING_KEYS.FACE_DETECTION_ENABLED]: boolean;
+    [SETTING_KEYS.FACE_DETECTION_MODE]: 'both' | 'human_only' | 'anime_only';
     [SETTING_KEYS.START_ON_LOGIN]: boolean;
     [SETTING_KEYS.CLOSE_BEHAVIOR]: 'minimize' | 'exit';
     [SETTING_KEYS.DEV_MODE]: boolean;
@@ -80,6 +84,8 @@ const SETTINGS_METADATA: SettingConfig[] = [
     { key: SETTING_KEYS.AUTO_PARSE_PATH, defaultValue: '', storage: 'backend', description: 'Directory to scan for new imports' },
     { key: SETTING_KEYS.HORIZONTAL_TARGET_RATIO, defaultValue: '16/9', storage: 'backend', description: 'Target aspect ratio for horizontal images' },
     { key: SETTING_KEYS.VERTICAL_TARGET_RATIO, defaultValue: '9/16', storage: 'backend', description: 'Target aspect ratio for vertical images' },
+    { key: SETTING_KEYS.FACE_DETECTION_ENABLED, defaultValue: false, storage: 'backend', description: 'Enable optional face detection for focal point and smart cropping (falls back to saliency when off)' },
+    { key: SETTING_KEYS.FACE_DETECTION_MODE, defaultValue: 'both', storage: 'backend', description: 'Face detector mode: both, human_only, or anime_only' },
     { key: SETTING_KEYS.START_ON_LOGIN, defaultValue: false, storage: 'electron' },
     { key: SETTING_KEYS.CLOSE_BEHAVIOR, defaultValue: 'minimize', storage: 'electron' },
     { key: SETTING_KEYS.DEV_MODE, defaultValue: false, storage: 'electron' },
