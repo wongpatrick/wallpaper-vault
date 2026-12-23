@@ -16,6 +16,8 @@ import { useSelection } from '../../hooks/useSelection';
 import { SetBulkOperations } from '../../components/sets/SetBulkOperations';
 import { PaginationWithSkip } from '../../components/ui/PaginationWithSkip';
 import { useVault } from '../../hooks/useVault';
+import { useAppNotifications } from '../../hooks/useAppNotifications';
+import { readSetsApiSetsGet } from '../../api/generated/sets/sets';
 import { SetsFilterBar } from './components/SetsFilterBar';
 import { SetsTableView } from './components/SetsTableView';
 import { SetsGridView } from './components/SetsGridView';
@@ -32,7 +34,9 @@ export default function Sets() {
     const { search, localSearch, setLocalSearch } = useUrlSearch(SEARCH_DEBOUNCE_MS);
     const { page, setPage, getTotalPages } = useUrlPagination(PAGE_SIZE);
     const [createModalOpened, setCreateModalOpened] = useState(false);
+    const [isSelectingAll, setIsSelectingAll] = useState(false);
     const { switchVault } = useVault();
+    const { showNotification } = useAppNotifications();
 
     // Selection State
     const { 
@@ -94,6 +98,47 @@ export default function Sets() {
         setLocalSearch(val);
         clearSelection();
     };
+
+    const handleSelectAllMatching = useCallback(async () => {
+        setIsSelectingAll(true);
+        try {
+            const response = await readSetsApiSetsGet({
+                skip: 0,
+                limit: 10000,
+                search: search || undefined,
+                creator_type: typeFilter || undefined,
+                character: characterFilter ? [characterFilter] : undefined,
+                franchise: franchiseFilter ? [franchiseFilter] : undefined,
+                untagged: untaggedOnly ? true : undefined,
+                sort_by: sortBy,
+                sort_dir: sortDir,
+            });
+            const ids = (response.items || []).map(s => s.id);
+            if (!selectionMode) enterSelectionMode();
+            selectAll(ids);
+        } catch (err) {
+            console.error('Failed to fetch matching sets:', err);
+            showNotification({
+                title: 'Error',
+                message: 'Could not load all matching sets. Please try again.',
+                color: 'red',
+            });
+        } finally {
+            setIsSelectingAll(false);
+        }
+    }, [
+        search,
+        typeFilter,
+        characterFilter,
+        franchiseFilter,
+        untaggedOnly,
+        sortBy,
+        sortDir,
+        selectionMode,
+        enterSelectionMode,
+        selectAll,
+        showNotification,
+    ]);
 
     const handleLongPress = useCallback((id: number) => {
         if (!selectionMode) {
@@ -178,6 +223,17 @@ export default function Sets() {
                                     Select all on this page
                                 </Button>
                             )}
+                            {!isAggregated && totalCount > sets.length && (
+                                <Button
+                                    variant="filled"
+                                    color="orange"
+                                    size="xs"
+                                    loading={isSelectingAll}
+                                    onClick={handleSelectAllMatching}
+                                >
+                                    Select all with this filter ({totalCount})
+                                </Button>
+                            )}
                             <Button
                                 variant="subtle"
                                 color="gray"
@@ -214,9 +270,21 @@ export default function Sets() {
                             <>
                                 <Group mb="md" justify="space-between" visibleFrom="sm">
                                     {selectionMode && (
-                                        <Button variant="subtle" size="xs" onClick={() => selectAll(sets.map(s => s.id))}>
-                                            Select all on this page
-                                        </Button>
+                                        <Group gap="xs">
+                                            <Button variant="subtle" size="xs" onClick={() => selectAll(sets.map(s => s.id))}>
+                                                Select all on this page
+                                            </Button>
+                                            {!isAggregated && totalCount > sets.length && (
+                                                <Button
+                                                    variant="subtle"
+                                                    size="xs"
+                                                    loading={isSelectingAll}
+                                                    onClick={handleSelectAllMatching}
+                                                >
+                                                    Select all with this filter ({totalCount})
+                                                </Button>
+                                            )}
+                                        </Group>
                                     )}
                                 </Group>
 
