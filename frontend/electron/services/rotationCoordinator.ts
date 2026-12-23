@@ -70,6 +70,7 @@ export class RotationCoordinator {
     private isStopped = false;
     private nativeRotationTimers: Map<number, NodeJS.Timeout> = new Map();
     private activeMonitorWallpapers: Map<string, { title: string; author: string }> = new Map();
+    private connectedMonitorIndices: Set<number> | null = null;
     private recentlyAppliedManualWallpapers: Map<string, number> = new Map();
     private rotationNotificationsEnabled = true;
     private pendingTriggerMonitors: Set<number> = new Set();
@@ -143,33 +144,108 @@ export class RotationCoordinator {
         this.recentlyAppliedManualWallpapers.set(targetMonitor, imageId);
     }
 
+    private isMonitorConnected(key: string): boolean {
+        if (!this.connectedMonitorIndices) return true;
+        const parsed = parseInt(key, 10);
+        if (isNaN(parsed)) return true;
+        return this.connectedMonitorIndices.has(parsed);
+    }
+
+    private updateConnectedMonitorIndices(displays: Array<{ index: number }>): boolean {
+        if (displays.length === 0) {
+            return false;
+        }
+        this.connectedMonitorIndices = new Set(displays.map((d) => d.index));
+        return this.pruneDisconnectedMonitors();
+    }
+
+    private pruneDisconnectedMonitors(): boolean {
+        if (!this.connectedMonitorIndices) return false;
+        let pruned = false;
+        for (const key of Array.from(this.activeMonitorWallpapers.keys())) {
+            if (key === 'global') continue;
+            if (!this.isMonitorConnected(key)) {
+                this.activeMonitorWallpapers.delete(key);
+                pruned = true;
+            }
+        }
+        return pruned;
+    }
+
+    public async syncConnectedMonitors(): Promise<boolean> {
+        try {
+            const displays = await getOrderedDisplays();
+            const pruned = this.updateConnectedMonitorIndices(displays);
+            if (pruned) {
+                this.onMenuUpdateCallback?.();
+            }
+            return pruned;
+        } catch {
+            return false;
+        }
+    }
+
+    private updateActiveWallpaperForTarget(targetMonitor: string, title: string, author: string): void {
+        if (targetMonitor === 'all') {
+            this.pruneDisconnectedMonitors();
+            this.activeMonitorWallpapers.set('global', { title, author });
+            if (this.connectedMonitorIndices && this.connectedMonitorIndices.size > 0) {
+                this.connectedMonitorIndices.forEach((idx) => {
+                    this.activeMonitorWallpapers.set(String(idx), { title, author });
+                });
+            } else if (this.activeMonitorWallpapers.size > 1) {
+                Array.from(this.activeMonitorWallpapers.keys()).forEach((k) => {
+                    if (k !== 'global') {
+                        this.activeMonitorWallpapers.set(k, { title, author });
+                    }
+                });
+            }
+        } else {
+            this.activeMonitorWallpapers.set(targetMonitor, { title, author });
+        }
+    }
+
     public fetchCurrentWallpaperInfo(port: number): void {
         const url = `http://127.0.0.1:${port}/api/rotation-history/current-monitors`;
         http.get(url, (res) => {
             let data = '';
             res.on('data', (chunk) => { data += chunk; });
             res.on('end', () => {
-                try {
-                    if (res.statusCode === HTTP_STATUS_OK) {
-                        const monitorsObj = JSON.parse(data);
-                        this.activeMonitorWallpapers.clear();
-
-                        if (monitorsObj && typeof monitorsObj === 'object') {
-                            Object.keys(monitorsObj).forEach((key) => {
-                                const img = monitorsObj[key];
-                                if (img) {
-                                    const title = img.set_title || img.filename || 'Unknown Title';
-                                    const creators = img.creator_names || [];
-                                    const author = Array.isArray(creators) && creators.length > 0 ? creators.join(', ') : 'Unknown Author';
-                                    this.activeMonitorWallpapers.set(key, { title, author });
+                void (async () => {
+                    try {
+                        if (res.statusCode === HTTP_STATUS_OK) {
+                            const monitorsObj = JSON.parse(data);
+                            try {
+                                const displays = await getOrderedDisplays();
+                                if (displays.length > 0) {
+                                    this.connectedMonitorIndices = new Set(displays.map((d) => d.index));
                                 }
-                            });
+                            } catch {
+                                // Keep previously known connected monitor set if enumeration fails
+                            }
+
+                            this.activeMonitorWallpapers.clear();
+
+                            if (monitorsObj && typeof monitorsObj === 'object') {
+                                Object.keys(monitorsObj).forEach((key) => {
+                                    if (key !== 'global' && !this.isMonitorConnected(key)) {
+                                        return;
+                                    }
+                                    const img = monitorsObj[key];
+                                    if (img) {
+                                        const title = img.set_title || img.filename || 'Unknown Title';
+                                        const creators = img.creator_names || [];
+                                        const author = Array.isArray(creators) && creators.length > 0 ? creators.join(', ') : 'Unknown Author';
+                                        this.activeMonitorWallpapers.set(key, { title, author });
+                                    }
+                                });
+                            }
+                            this.onMenuUpdateCallback?.();
                         }
-                        this.onMenuUpdateCallback?.();
+                    } catch {
+                        // ignore parsing error
                     }
-                } catch {
-                    // ignore parsing error
-                }
+                })();
             });
         }).on('error', () => {});
     }
@@ -180,7 +256,7 @@ export class RotationCoordinator {
 
             const lines: string[] = [];
             const numericKeys = Array.from(this.activeMonitorWallpapers.keys())
-                .filter((k) => !isNaN(parseInt(k, 10)))
+                .filter((k) => !isNaN(parseInt(k, 10)) && this.isMonitorConnected(k))
                 .sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
 
             if (numericKeys.length > 0) {
@@ -427,6 +503,7 @@ export class RotationCoordinator {
 
     private async doFetchRotationSettings(port: number): Promise<boolean> {
         const displays = await getOrderedDisplays();
+        this.updateConnectedMonitorIndices(displays);
         return new Promise((resolve) => {
             const url = `http://127.0.0.1:${port}/api/settings/`;
             http.get(url, (res) => {
@@ -532,6 +609,9 @@ export class RotationCoordinator {
         }
 
         const displays = await getOrderedDisplays();
+        if (this.updateConnectedMonitorIndices(displays)) {
+            this.onMenuUpdateCallback?.();
+        }
         let nativeMonitorsCount = 0;
 
         displays.forEach((display) => {
@@ -764,18 +844,7 @@ export class RotationCoordinator {
             const creators = image.creator_names || [];
             const author = Array.isArray(creators) && creators.length > 0 ? creators.join(', ') : 'Unknown Creator';
 
-            if (targetMonitor === 'all') {
-                this.activeMonitorWallpapers.set('global', { title, author });
-                if (this.activeMonitorWallpapers.size > 1) {
-                    Array.from(this.activeMonitorWallpapers.keys()).forEach((k) => {
-                        if (k !== 'global') {
-                            this.activeMonitorWallpapers.set(k, { title, author });
-                        }
-                    });
-                }
-            } else {
-                this.activeMonitorWallpapers.set(targetMonitor, { title, author });
-            }
+            this.updateActiveWallpaperForTarget(targetMonitor, title, author);
 
             this.onMenuUpdateCallback?.();
 
@@ -786,18 +855,7 @@ export class RotationCoordinator {
             const title = `Remote Wallpaper (${eventData.vault_id})`;
             const author = `Vault Image #${eventData.vault_image_id}`;
 
-            if (targetMonitor === 'all') {
-                this.activeMonitorWallpapers.set('global', { title, author });
-                if (this.activeMonitorWallpapers.size > 1) {
-                    Array.from(this.activeMonitorWallpapers.keys()).forEach((k) => {
-                        if (k !== 'global') {
-                            this.activeMonitorWallpapers.set(k, { title, author });
-                        }
-                    });
-                }
-            } else {
-                this.activeMonitorWallpapers.set(targetMonitor, { title, author });
-            }
+            this.updateActiveWallpaperForTarget(targetMonitor, title, author);
 
             this.onMenuUpdateCallback?.();
 

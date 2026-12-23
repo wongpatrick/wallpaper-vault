@@ -791,4 +791,126 @@ describe('RotationCoordinator', () => {
         );
         expect(notificationShowSpy).toHaveBeenCalledTimes(1);
     });
+
+    it('filters stale monitor keys from /api/rotation-history/current-monitors when only 1 monitor is connected', async () => {
+        const http = await import('node:http');
+        const { PassThrough } = await import('node:stream');
+
+        vi.spyOn(monitorLayout, 'getOrderedDisplays').mockResolvedValue([
+            {
+                index: 0,
+                winNum: 1,
+                id: 1,
+                label: 'Monitor 1',
+                bounds: { x: 0, y: 0, width: 1920, height: 1080 }
+            }
+        ] as any);
+
+        vi.spyOn(http.default, 'get').mockImplementation(((url: any, cb: any) => {
+            const res = new PassThrough() as any;
+            res.statusCode = 200;
+            res.headers = { 'content-type': 'application/json' };
+            process.nextTick(() => {
+                cb(res);
+                res.end(
+                    JSON.stringify({
+                        '0': { set_title: 'Alpine Lake', creator_names: ['Artist1'] },
+                        '1': { set_title: 'Old Monitor 2', creator_names: ['Artist2'] },
+                        '2': { set_title: 'Old Monitor 3', creator_names: ['Artist3'] }
+                    })
+                );
+            });
+            const req = new EventEmitter() as any;
+            req.destroy = vi.fn();
+            return req;
+        }) as any);
+
+        const onMenuUpdate = vi.fn();
+        const coordinator = new RotationCoordinator(mockContext, onMenuUpdate, undefined, false);
+        vi.useRealTimers();
+
+        coordinator.fetchCurrentWallpaperInfo(8000);
+        await new Promise((r) => setTimeout(r, 25));
+
+        const wallpapers = coordinator.getActiveMonitorWallpapers();
+        expect(Array.from(wallpapers.keys())).toEqual(['0']);
+        expect(onMenuUpdate).toHaveBeenCalledTimes(1);
+
+        notificationConstructorSpy.mockClear();
+        notificationShowSpy.mockClear();
+        (coordinator as any).showWallpaperNotification();
+
+        expect(notificationConstructorSpy).toHaveBeenCalledWith(
+            expect.objectContaining({
+                body: 'M1: Alpine Lake by Artist1'
+            })
+        );
+    });
+
+    it('does not emit disconnected monitors on "all" rotation event when only 1 monitor is connected', async () => {
+        notificationConstructorSpy.mockClear();
+        notificationShowSpy.mockClear();
+
+        vi.spyOn(monitorLayout, 'getOrderedDisplays').mockResolvedValue([
+            {
+                index: 0,
+                winNum: 1,
+                id: 1,
+                label: 'Monitor 1',
+                bounds: { x: 0, y: 0, width: 1920, height: 1080 }
+            }
+        ] as any);
+
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, false);
+        (coordinator as any).activeMonitorWallpapers.set('0', { title: 'Old 0', author: 'A' });
+        (coordinator as any).activeMonitorWallpapers.set('1', { title: 'Old 1', author: 'B' });
+        (coordinator as any).activeMonitorWallpapers.set('2', { title: 'Old 2', author: 'C' });
+
+        await coordinator.syncConnectedMonitors();
+
+        coordinator.handleRotationEvent(
+            8000,
+            { id: 202, set_title: 'Sunset Ridge', creator_names: ['ArtistZ'] },
+            'all'
+        );
+
+        expect(Array.from(coordinator.getActiveMonitorWallpapers().keys()).sort()).toEqual(['0', 'global']);
+        expect(notificationConstructorSpy).toHaveBeenCalledWith(
+            expect.objectContaining({
+                body: 'M1: Sunset Ridge by ArtistZ'
+            })
+        );
+        expect(notificationShowSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('prunes disconnected monitors from activeMonitorWallpapers and triggers menu update in syncConnectedMonitors()', async () => {
+        const onMenuUpdate = vi.fn();
+        const coordinator = new RotationCoordinator(mockContext, onMenuUpdate, undefined, false);
+
+        (coordinator as any).activeMonitorWallpapers.set('0', { title: 'M1 Wall', author: 'A' });
+        (coordinator as any).activeMonitorWallpapers.set('1', { title: 'M2 Wall', author: 'B' });
+        (coordinator as any).activeMonitorWallpapers.set('2', { title: 'M3 Wall', author: 'C' });
+
+        vi.spyOn(monitorLayout, 'getOrderedDisplays').mockResolvedValue([
+            {
+                index: 0,
+                winNum: 1,
+                id: 1,
+                label: 'Monitor 1',
+                bounds: { x: 0, y: 0, width: 1920, height: 1080 }
+            }
+        ] as any);
+
+        const pruned = await coordinator.syncConnectedMonitors();
+
+        expect(pruned).toBe(true);
+        expect(Array.from(coordinator.getActiveMonitorWallpapers().keys())).toEqual(['0']);
+        expect(onMenuUpdate).toHaveBeenCalledTimes(1);
+
+        // Calling again with same connected set returns false and does not spam menu updates
+        onMenuUpdate.mockClear();
+        const prunedAgain = await coordinator.syncConnectedMonitors();
+        expect(prunedAgain).toBe(false);
+        expect(onMenuUpdate).not.toHaveBeenCalled();
+    });
 });
