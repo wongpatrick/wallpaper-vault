@@ -6,6 +6,7 @@ Handles create, update, merge, import, and deletion workflows.
 import os
 from pathlib import Path
 import shutil
+import stat
 from typing import Optional
 import anyio
 from sqlalchemy import select
@@ -376,6 +377,15 @@ async def bulk_update_sets(
     return count
 
 
+def _remove_tree_clearing_readonly(path: Path) -> None:
+    """Remove a directory tree, clearing Windows read-only attributes on retry."""
+    def _on_exc(func, target_path, _exc):
+        os.chmod(target_path, stat.S_IWRITE)
+        func(target_path)
+
+    shutil.rmtree(path, onexc=_on_exc)
+
+
 async def delete_set(db: AsyncSession, set_id: int) -> Optional[Set]:
     """Deletes a set record and its associated physical folder and thumbnail caches."""
     db_set = await crud_set.get_set(db, set_id)
@@ -391,7 +401,7 @@ async def delete_set(db: AsyncSession, set_id: int) -> Optional[Set]:
         local_path = Path(local_path_str)
         if local_path.exists() and local_path.is_dir():
             try:
-                await anyio.to_thread.run_sync(shutil.rmtree, local_path)
+                await anyio.to_thread.run_sync(_remove_tree_clearing_readonly, local_path)
             except PermissionError as e:
                 await db.rollback()
                 logger.warning(
@@ -439,7 +449,7 @@ async def bulk_delete_sets(db: AsyncSession, set_ids: list[int]) -> int:
         folder_path = Path(folder_str)
         if folder_path.exists() and folder_path.is_dir():
             try:
-                await anyio.to_thread.run_sync(shutil.rmtree, folder_path)
+                await anyio.to_thread.run_sync(_remove_tree_clearing_readonly, folder_path)
             except PermissionError as e:
                 await db.rollback()
                 logger.warning(

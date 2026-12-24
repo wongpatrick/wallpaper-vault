@@ -607,6 +607,10 @@ app.whenReady().then(async () => {
             }
         });
 
+        void rotationCoordinator.syncConnectedMonitors().finally(() => {
+            trayManager.updateMenu();
+        });
+
         if (!rotationCoordinator.isPaused()) {
             const port = getBackendPort();
             console.log('[Rotation Coordinator] Displays changed during active rotation. Refreshing rotation timers...');
