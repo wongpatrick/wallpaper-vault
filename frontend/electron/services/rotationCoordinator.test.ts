@@ -766,11 +766,12 @@ describe('RotationCoordinator', () => {
         coordinator.stop();
     });
 
-    it('includes active scheduled rule name in desktop wallpaper notifications when active', () => {
+    it('includes active scheduled rule name in desktop wallpaper notifications when active', async () => {
         notificationConstructorSpy.mockClear();
         notificationShowSpy.mockClear();
 
         const coordinator = new RotationCoordinator(mockContext, undefined, undefined, false);
+        await coordinator.syncConnectedMonitors();
         (coordinator as any).activeRule = {
             id: 3,
             name: 'Weekend Vibes',
@@ -912,5 +913,107 @@ describe('RotationCoordinator', () => {
         const prunedAgain = await coordinator.syncConnectedMonitors();
         expect(prunedAgain).toBe(false);
         expect(onMenuUpdate).not.toHaveBeenCalled();
+    });
+
+    it('ignores non-"all" rotation events for disconnected monitor indices so they do not leak into tray menu', async () => {
+        notificationConstructorSpy.mockClear();
+        notificationShowSpy.mockClear();
+
+        vi.spyOn(monitorLayout, 'getOrderedDisplays').mockResolvedValue([
+            {
+                index: 0,
+                winNum: 1,
+                id: 1,
+                label: 'Monitor 1',
+                bounds: { x: 0, y: 0, width: 1920, height: 1080 }
+            },
+            {
+                index: 1,
+                winNum: 2,
+                id: 2,
+                label: 'Monitor 2',
+                bounds: { x: 1920, y: 0, width: 1920, height: 1080 }
+            }
+        ] as any);
+
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, false);
+        await coordinator.syncConnectedMonitors();
+
+        coordinator.handleRotationEvent(
+            8000,
+            { id: 301, set_title: 'Monitor 1 Wall', creator_names: ['Artist1'] },
+            '0'
+        );
+        coordinator.handleRotationEvent(
+            8000,
+            { id: 302, set_title: 'Monitor 2 Wall', creator_names: ['Artist2'] },
+            '1'
+        );
+
+        notificationConstructorSpy.mockClear();
+        notificationShowSpy.mockClear();
+
+        // Disconnected monitor 2 (M3) should be ignored
+        coordinator.handleRotationEvent(
+            8000,
+            { id: 303, set_title: 'Ghost Monitor 3', creator_names: ['Artist3'] },
+            '2'
+        );
+
+        expect(Array.from(coordinator.getActiveMonitorWallpapers().keys()).sort()).toEqual(['0', '1']);
+        expect(notificationConstructorSpy).toHaveBeenCalledWith(
+            expect.objectContaining({
+                body: 'M1: Monitor 1 Wall by Artist1 | M2: Monitor 2 Wall by Artist2'
+            })
+        );
+    });
+
+    it('syncs connected monitors before notifying when handleRotationEvent fires before initial display enumeration', async () => {
+        notificationConstructorSpy.mockClear();
+        notificationShowSpy.mockClear();
+        vi.useRealTimers();
+
+        const getOrderedSpy = vi.spyOn(monitorLayout, 'getOrderedDisplays').mockResolvedValue([
+            {
+                index: 0,
+                winNum: 1,
+                id: 1,
+                label: 'Monitor 1',
+                bounds: { x: 0, y: 0, width: 1920, height: 1080 }
+            },
+            {
+                index: 1,
+                winNum: 2,
+                id: 2,
+                label: 'Monitor 2',
+                bounds: { x: 1920, y: 0, width: 1920, height: 1080 }
+            }
+        ] as any);
+
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, false);
+        (coordinator as any).activeMonitorWallpapers.set('0', { title: 'Old 0', author: 'A' });
+        (coordinator as any).activeMonitorWallpapers.set('1', { title: 'Old 1', author: 'B' });
+        (coordinator as any).activeMonitorWallpapers.set('2', { title: 'Old 2', author: 'C' });
+
+        // connectedMonitorIndices is still null here
+        coordinator.handleRotationEvent(
+            8000,
+            { id: 401, set_title: 'Fresh All Wall', creator_names: ['ArtistX'] },
+            'all'
+        );
+
+        // Notification should wait until connected monitors are synced
+        expect(notificationShowSpy).not.toHaveBeenCalled();
+
+        await new Promise((r) => setTimeout(r, 25));
+
+        expect(getOrderedSpy).toHaveBeenCalledTimes(1);
+        expect(Array.from(coordinator.getActiveMonitorWallpapers().keys()).sort()).toEqual(['0', '1', 'global']);
+        expect(notificationConstructorSpy).toHaveBeenCalledWith(
+            expect.objectContaining({
+                body: 'M1: Fresh All Wall by ArtistX | M2: Fresh All Wall by ArtistX'
+            })
+        );
+        expect(notificationShowSpy).toHaveBeenCalledTimes(1);
     });
 });
