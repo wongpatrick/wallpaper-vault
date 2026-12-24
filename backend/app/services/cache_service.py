@@ -15,6 +15,7 @@ from app.schemas.cache import (
     ThumbnailCacheStats,
 )
 from app.core.constants import get_thumbs_dir
+from app.core.face_detection import clear_face_detector_instances
 from app.services.ai_tagging import (
     clear_tagger_instances,
     download_model_files,
@@ -134,6 +135,7 @@ def clear_ai_models_cache() -> ClearCacheResponse:
     """Unloads active ONNX sessions and wipes the AI models storage folder."""
     # 1. Unload memory instances so Windows does not lock the .onnx files
     clear_tagger_instances()
+    clear_face_detector_instances()
 
     models_dir = get_app_models_dir()
     if not models_dir.exists() or not models_dir.is_dir():
