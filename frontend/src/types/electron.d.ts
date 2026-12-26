@@ -123,13 +123,44 @@ export interface ElectronDisplayFusionAPI {
     openFile: (options?: { title?: string; filters?: Array<{ name: string; extensions: string[] }> }) => Promise<string | null>;
 }
 
+export type HotkeyAction =
+    | 'nextWallpaper'
+    | 'previousWallpaper'
+    | 'togglePause'
+    | 'favoriteCurrent'
+    | 'blacklistCurrent';
+
+export type HotkeyBindings = Record<HotkeyAction, string>;
+
+export interface HotkeyRegistrationStatus {
+    registered: boolean;
+    error?: string;
+}
+
+export type HotkeyStatusMap = Record<HotkeyAction, HotkeyRegistrationStatus>;
+
+export interface HotkeyConfig {
+    enabled: boolean;
+    bindings: HotkeyBindings;
+}
+
+export interface HotkeyState extends HotkeyConfig {
+    status: HotkeyStatusMap;
+}
+
+export interface ElectronHotkeysAPI {
+    getHotkeys: () => Promise<HotkeyState>;
+    setHotkeys: (config: Partial<HotkeyConfig>) => Promise<HotkeyState>;
+}
+
 export interface ElectronAPI
     extends ElectronWindowAPI,
         ElectronProcessAPI,
         ElectronWallpaperAPI,
         ElectronFileAPI,
         ElectronVaultAPI,
-        ElectronDisplayFusionAPI {}
+        ElectronDisplayFusionAPI,
+        ElectronHotkeysAPI {}
 
 declare global {
     interface Window {

@@ -54,6 +54,8 @@ contextBridge.exposeInMainWorld('electron', {
     setCloseBehavior: (behavior: 'minimize' | 'exit') => ipcRenderer.invoke('set-close-behavior', behavior),
     getDevMode: () => ipcRenderer.invoke('get-dev-mode'),
     setDevMode: (enabled: boolean) => ipcRenderer.invoke('set-dev-mode', enabled),
+    getHotkeys: () => ipcRenderer.invoke('get-hotkeys'),
+    setHotkeys: (config: unknown) => ipcRenderer.invoke('set-hotkeys', config),
     getBackendStatus: () => ipcRenderer.invoke('get-backend-status'),
     restartBackend: () => ipcRenderer.invoke('restart-backend'),
     setBackendPort: (port: number) => ipcRenderer.invoke('set-backend-port', port),

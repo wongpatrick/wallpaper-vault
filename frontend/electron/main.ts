@@ -35,6 +35,7 @@ import {
 } from './services/monitorLayout';
 import { RotationCoordinator } from './services/rotationCoordinator';
 import { TrayManager } from './services/trayManager';
+import { HotkeyManager, type HotkeyConfig } from './services/hotkeyManager';
 import { displayFusionService } from './services/displayFusion';
 import { resolvePublicDir, resolveWindowIconPath } from './utils/paths';
 
@@ -50,6 +51,7 @@ function shutdownServices(): void {
     if (hasShutdown) return;
     hasShutdown = true;
     isQuitting = true;
+    hotkeyManager.unregisterAll();
     localVaultSupervisor.stopAll();
     backendManager.kill();
     rotationCoordinator.stop();
@@ -82,6 +84,23 @@ const appContext: AppContext = {
 
 const rotationCoordinator = new RotationCoordinator(appContext);
 const trayManager = new TrayManager(appContext, rotationCoordinator);
+const hotkeyManager = new HotkeyManager({
+    nextWallpaper: () => {
+        rotationCoordinator.triggerSkipViaApi();
+    },
+    previousWallpaper: async () => {
+        await rotationCoordinator.previousWallpaper();
+    },
+    togglePause: () => {
+        rotationCoordinator.togglePauseStateViaApi();
+    },
+    favoriteCurrent: async () => {
+        await rotationCoordinator.favoriteCurrentWallpaper();
+    },
+    blacklistCurrent: async () => {
+        await rotationCoordinator.blacklistCurrentWallpaper();
+    },
+});
 const backendManager = new BackendProcessManager(appContext, (port) => {
     rotationCoordinator.start(port, true);
 });
@@ -331,6 +350,14 @@ ipcMain.handle('set-dev-mode', async (_event, enabled: boolean) => {
         console.error('Failed to save dev mode setting:', err);
         return false;
     }
+});
+
+ipcMain.handle('get-hotkeys', () => {
+    return hotkeyManager.getState();
+});
+
+ipcMain.handle('set-hotkeys', async (_event, config: Partial<HotkeyConfig>) => {
+    return await hotkeyManager.updateConfig(config);
 });
 
 ipcMain.handle('get-backend-status', () => {
@@ -583,6 +610,7 @@ app.whenReady().then(async () => {
     await vaultRegistryManager.loadRegistry();
 
     await backendManager.start();
+    await hotkeyManager.init();
     createWindow();
 
     void vaultRegistryManager.startRegisteredLocalVaults().finally(() => {
