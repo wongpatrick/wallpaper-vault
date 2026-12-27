@@ -1016,4 +1016,105 @@ describe('RotationCoordinator', () => {
         );
         expect(notificationShowSpy).toHaveBeenCalledTimes(1);
     });
+
+    it('executeSetupNativeTimers aborts spawning timers if paused while enumerating displays', async () => {
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, true);
+        (coordinator as any).globalRotationConfig = {
+            mode: 'native',
+            interval: 15,
+            source: 'entire_library',
+            playlistId: '',
+            favoriteProbability: 0.4,
+            style: 'fill',
+            paused: false
+        };
+
+        let resolveDisplays!: (val: any[]) => void;
+        vi.spyOn(monitorLayout, 'getOrderedDisplays').mockReturnValueOnce(
+            new Promise((resolve) => {
+                resolveDisplays = resolve;
+            })
+        );
+
+        const setupPromise = coordinator.setupNativeTimers(8000);
+        await vi.advanceTimersByTimeAsync(300);
+
+        // User pauses while getOrderedDisplays() is pending
+        (coordinator as any).globalRotationConfig.paused = true;
+        resolveDisplays(mockDisplays);
+        await setupPromise;
+
+        expect((coordinator as any).nativeRotationTimers.size).toBe(0);
+    });
+
+    it('triggerNativeRotation skips automatic rotation when paused but allows explicit manual skip', async () => {
+        const fs = await import('node:fs');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const httpModule = await import('node:http');
+        const { PassThrough } = await import('node:stream');
+        const { app } = await import('electron');
+        const { psDaemon } = await import('./powerShellDaemon');
+
+        const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wv-pause-test-'));
+        vi.spyOn(app, 'getPath').mockReturnValue(tempDir);
+        vi.spyOn(psDaemon, 'run').mockResolvedValue('false');
+        vi.spyOn(monitorLayout, 'setWallpaperNatively').mockResolvedValue(undefined);
+
+        const getSpy = vi.spyOn(httpModule.default, 'get').mockImplementation(((_url: any, cb: any) => {
+            const res = new PassThrough() as any;
+            res.statusCode = 200;
+            res.headers = { 'content-type': 'image/jpeg' };
+            process.nextTick(() => {
+                cb(res);
+                res.end(Buffer.from('fake-jpeg'));
+            });
+            const req = new EventEmitter() as any;
+            req.destroy = vi.fn();
+            return req;
+        }) as any);
+
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, true);
+        (coordinator as any).globalRotationConfig = {
+            mode: 'native',
+            interval: 15,
+            source: 'entire_library',
+            playlistId: '',
+            favoriteProbability: 0.4,
+            style: 'fill',
+            paused: true
+        };
+
+        vi.useRealTimers();
+
+        await coordinator.triggerNativeRotation(8000, 0, true);
+        expect(getSpy).not.toHaveBeenCalled();
+
+        // Explicit manual skip (allowWhenPaused = true) still proceeds
+        await coordinator.triggerNativeRotation(8000, 0, true, true);
+        expect(getSpy).toHaveBeenCalledTimes(1);
+
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    it('fetchRotationSettings queues one follow-up fetch when called concurrently', async () => {
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, true);
+
+        let resolveFirst!: (val: boolean) => void;
+        const doFetchSpy = vi.spyOn(coordinator as any, 'doFetchRotationSettings')
+            .mockImplementationOnce(() => new Promise<boolean>((resolve) => { resolveFirst = resolve; }))
+            .mockResolvedValueOnce(true);
+
+        const p1 = coordinator.fetchRotationSettings(8000);
+        const p2 = coordinator.fetchRotationSettings(8000);
+
+        expect(doFetchSpy).toHaveBeenCalledTimes(1);
+
+        resolveFirst(true);
+        const [r1, r2] = await Promise.all([p1, p2]);
+
+        expect(r1).toBe(true);
+        expect(r2).toBe(true);
+        expect(doFetchSpy).toHaveBeenCalledTimes(2);
+    });
 });
