@@ -70,6 +70,7 @@ export class RotationCoordinator {
     private isStopped = false;
     private nativeRotationTimers: Map<number, NodeJS.Timeout> = new Map();
     private activeMonitorWallpapers: Map<string, { title: string; author: string }> = new Map();
+    private activeMonitorImageIds: Map<string, number> = new Map();
     private connectedMonitorIndices: Set<number> | null = null;
     private recentlyAppliedManualWallpapers: Map<string, number> = new Map();
     private rotationNotificationsEnabled = true;
@@ -142,6 +143,11 @@ export class RotationCoordinator {
 
     public recordManualWallpaper(targetMonitor: string, imageId: number): void {
         this.recentlyAppliedManualWallpapers.set(targetMonitor, imageId);
+        if (targetMonitor === 'all') {
+            this.activeMonitorImageIds.set('global', imageId);
+        } else {
+            this.activeMonitorImageIds.set(targetMonitor, imageId);
+        }
     }
 
     private isMonitorConnected(key: string): boolean {
@@ -234,6 +240,7 @@ export class RotationCoordinator {
                             }
 
                             this.activeMonitorWallpapers.clear();
+                            this.activeMonitorImageIds.clear();
 
                             if (monitorsObj && typeof monitorsObj === 'object') {
                                 Object.keys(monitorsObj).forEach((key) => {
@@ -242,6 +249,9 @@ export class RotationCoordinator {
                                     }
                                     const img = monitorsObj[key];
                                     if (img) {
+                                        if (typeof img.id === 'number') {
+                                            this.activeMonitorImageIds.set(key, img.id);
+                                        }
                                         const title = img.set_title || img.filename || 'Unknown Title';
                                         const creators = img.creator_names || [];
                                         const author = Array.isArray(creators) && creators.length > 0 ? creators.join(', ') : 'Unknown Author';
@@ -849,6 +859,18 @@ export class RotationCoordinator {
         console.log(`[Rotation Coordinator] Rotation event for image ID ${image?.id || eventData?.vault_image_id || 'remote'} on target monitor: ${targetMonitor}`);
 
         if (image) {
+            if (typeof image.id === 'number') {
+                if (targetMonitor === 'all') {
+                    this.activeMonitorImageIds.set('global', image.id);
+                    if (this.connectedMonitorIndices && this.connectedMonitorIndices.size > 0) {
+                        this.connectedMonitorIndices.forEach((idx) => {
+                            this.activeMonitorImageIds.set(String(idx), image.id);
+                        });
+                    }
+                } else {
+                    this.activeMonitorImageIds.set(targetMonitor, image.id);
+                }
+            }
             const title = image.set_title || image.filename || 'Wallpaper';
             const creators = image.creator_names || [];
             const author = Array.isArray(creators) && creators.length > 0 ? creators.join(', ') : 'Unknown Creator';
@@ -1053,6 +1075,212 @@ export class RotationCoordinator {
                 scheduleReconnect();
             });
         });
+    }
+
+    private getActiveImageId(): number | null {
+        const globalId = this.activeMonitorImageIds.get('global');
+        if (typeof globalId === 'number') return globalId;
+
+        const numericKeys = Array.from(this.activeMonitorImageIds.keys())
+            .filter((k) => !isNaN(parseInt(k, 10)) && this.isMonitorConnected(k))
+            .sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+
+        for (const key of numericKeys) {
+            const id = this.activeMonitorImageIds.get(key);
+            if (typeof id === 'number') return id;
+        }
+        return null;
+    }
+
+    private showSimpleNotification(title: string, body: string): void {
+        try {
+            if (!Notification.isSupported() || !this.rotationNotificationsEnabled) return;
+            const notification = new Notification({ title, body, silent: true });
+            notification.show();
+        } catch (err) {
+            console.error('[Rotation Coordinator] Failed to show notification:', err);
+        }
+    }
+
+    private httpGetJson<T>(port: number, requestPath: string): Promise<{ statusCode: number; data: T | null }> {
+        return new Promise((resolve) => {
+            const req = http.get(`http://127.0.0.1:${port}${requestPath}`, (res) => {
+                let raw = '';
+                res.on('data', (chunk) => { raw += chunk; });
+                res.on('end', () => {
+                    const statusCode = res.statusCode ?? 0;
+                    if (statusCode < 200 || statusCode >= 300) {
+                        resolve({ statusCode, data: null });
+                        return;
+                    }
+                    try {
+                        resolve({ statusCode, data: JSON.parse(raw) as T });
+                    } catch {
+                        resolve({ statusCode, data: null });
+                    }
+                });
+            });
+            req.on('error', () => {
+                resolve({ statusCode: 0, data: null });
+            });
+        });
+    }
+
+    private httpSendJson<T>(
+        port: number,
+        method: 'POST' | 'PUT' | 'PATCH',
+        requestPath: string,
+        body: Record<string, unknown>
+    ): Promise<{ statusCode: number; data: T | null }> {
+        const payload = JSON.stringify(body);
+        return new Promise((resolve) => {
+            const req = http.request({
+                hostname: '127.0.0.1',
+                port,
+                path: requestPath,
+                method,
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Content-Length': Buffer.byteLength(payload),
+                },
+            }, (res) => {
+                let raw = '';
+                res.on('data', (chunk) => { raw += chunk; });
+                res.on('end', () => {
+                    const statusCode = res.statusCode ?? 0;
+                    if (statusCode < 200 || statusCode >= 300) {
+                        resolve({ statusCode, data: null });
+                        return;
+                    }
+                    try {
+                        resolve({ statusCode, data: raw ? (JSON.parse(raw) as T) : null });
+                    } catch {
+                        resolve({ statusCode, data: null });
+                    }
+                });
+            });
+            req.on('error', () => {
+                resolve({ statusCode: 0, data: null });
+            });
+            req.write(payload);
+            req.end();
+        });
+    }
+
+    private async resolveCurrentImageId(port: number): Promise<number | null> {
+        const cached = this.getActiveImageId();
+        if (cached !== null) return cached;
+
+        const current = await this.httpGetJson<{ id?: number }>(port, '/api/rotation-history/current');
+        if (current.data && typeof current.data.id === 'number') {
+            this.activeMonitorImageIds.set('global', current.data.id);
+            return current.data.id;
+        }
+        return null;
+    }
+
+    public async previousWallpaper(port?: number): Promise<{ success: boolean; error?: string }> {
+        const targetPort = port || this.activeSsePort || this.context.getBackendPort() || DEFAULT_PORT;
+        void this.context.logToCombined(`[Hotkey] Navigating to previous wallpaper on port ${targetPort}...`);
+
+        const historyRes = await this.httpGetJson<Array<{ id: number; filename?: string }>>(
+            targetPort,
+            '/api/rotation-history/history'
+        );
+        const history = Array.isArray(historyRes.data) ? historyRes.data : [];
+        if (history.length === 0) {
+            return { success: false, error: 'No previous wallpaper in history' };
+        }
+
+        const activeId = await this.resolveCurrentImageId(targetPort);
+        const previous = activeId !== null
+            ? history.find((item) => item.id !== activeId)
+            : history.length > 1
+                ? history[1]
+                : undefined;
+
+        if (!previous) {
+            return { success: false, error: 'No previous wallpaper available' };
+        }
+
+        const style = this.globalRotationConfig.style || 'fill';
+        const setRes = await this.httpSendJson(
+            targetPort,
+            'POST',
+            '/api/rotation-history/set-wallpaper',
+            {
+                image_id: previous.id,
+                target_monitor: 'all',
+                style,
+            }
+        );
+
+        if (setRes.statusCode < 200 || setRes.statusCode >= 300) {
+            return { success: false, error: `Failed to restore previous wallpaper (HTTP ${setRes.statusCode})` };
+        }
+
+        this.activeMonitorImageIds.set('global', previous.id);
+        if (this.globalRotationConfig.mode === 'native') {
+            void this.applyNativeWallpaper(targetPort, previous, -1);
+        }
+        this.fetchCurrentWallpaperInfo(targetPort);
+        return { success: true };
+    }
+
+    public async favoriteCurrentWallpaper(port?: number): Promise<{ success: boolean; isFavorite?: boolean; error?: string }> {
+        const targetPort = port || this.activeSsePort || this.context.getBackendPort() || DEFAULT_PORT;
+        const imageId = await this.resolveCurrentImageId(targetPort);
+        if (imageId === null) {
+            return { success: false, error: 'No active wallpaper to favorite' };
+        }
+
+        const currentRes = await this.httpGetJson<{ is_favorite?: boolean }>(targetPort, `/api/images/${imageId}`);
+        if (!currentRes.data) {
+            return { success: false, error: `Failed to load image ${imageId}` };
+        }
+
+        const nextFavorite = !currentRes.data.is_favorite;
+        const patchRes = await this.httpSendJson<{ is_favorite?: boolean }>(
+            targetPort,
+            'PATCH',
+            `/api/images/${imageId}`,
+            { is_favorite: nextFavorite }
+        );
+
+        if (patchRes.statusCode < 200 || patchRes.statusCode >= 300) {
+            return { success: false, error: `Failed to update favorite state (HTTP ${patchRes.statusCode})` };
+        }
+
+        void this.context.logToCombined(`[Hotkey] Image ${imageId} is_favorite set to ${nextFavorite}`);
+        this.showSimpleNotification(
+            nextFavorite ? 'Wallpaper Favorited' : 'Favorite Removed',
+            nextFavorite ? 'Added current wallpaper to favorites.' : 'Removed current wallpaper from favorites.'
+        );
+        return { success: true, isFavorite: nextFavorite };
+    }
+
+    public async blacklistCurrentWallpaper(port?: number): Promise<{ success: boolean; error?: string }> {
+        const targetPort = port || this.activeSsePort || this.context.getBackendPort() || DEFAULT_PORT;
+        const imageId = await this.resolveCurrentImageId(targetPort);
+        if (imageId === null) {
+            return { success: false, error: 'No active wallpaper to blacklist' };
+        }
+
+        const patchRes = await this.httpSendJson(
+            targetPort,
+            'PATCH',
+            `/api/images/${imageId}`,
+            { is_blacklisted: true }
+        );
+
+        if (patchRes.statusCode < 200 || patchRes.statusCode >= 300) {
+            return { success: false, error: `Failed to blacklist image (HTTP ${patchRes.statusCode})` };
+        }
+
+        void this.context.logToCombined(`[Hotkey] Image ${imageId} blacklisted; triggering skip.`);
+        this.showSimpleNotification('Wallpaper Blacklisted', 'Blacklisted current wallpaper and skipping to next.');
+        this.triggerSkipViaApi(targetPort);
+        return { success: true };
     }
 
     public triggerSkipViaApi(port?: number): void {
