@@ -200,8 +200,17 @@ export class RotationCoordinator {
                     }
                 });
             }
-        } else {
+        } else if (this.isMonitorConnected(targetMonitor)) {
             this.activeMonitorWallpapers.set(targetMonitor, { title, author });
+        }
+    }
+
+    private notifyWallpaperUpdate(targetMonitor: string, title: string, author: string): void {
+        this.updateActiveWallpaperForTarget(targetMonitor, title, author);
+        this.onMenuUpdateCallback?.();
+
+        if (this.rotationNotificationsEnabled) {
+            this.showWallpaperNotification();
         }
     }
 
@@ -844,23 +853,23 @@ export class RotationCoordinator {
             const creators = image.creator_names || [];
             const author = Array.isArray(creators) && creators.length > 0 ? creators.join(', ') : 'Unknown Creator';
 
-            this.updateActiveWallpaperForTarget(targetMonitor, title, author);
-
-            this.onMenuUpdateCallback?.();
-
-            if (this.rotationNotificationsEnabled) {
-                this.showWallpaperNotification();
+            if (this.connectedMonitorIndices === null) {
+                void this.syncConnectedMonitors().finally(() => {
+                    this.notifyWallpaperUpdate(targetMonitor, title, author);
+                });
+            } else {
+                this.notifyWallpaperUpdate(targetMonitor, title, author);
             }
         } else if (eventData?.is_cross_vault) {
             const title = `Remote Wallpaper (${eventData.vault_id})`;
             const author = `Vault Image #${eventData.vault_image_id}`;
 
-            this.updateActiveWallpaperForTarget(targetMonitor, title, author);
-
-            this.onMenuUpdateCallback?.();
-
-            if (this.rotationNotificationsEnabled) {
-                this.showWallpaperNotification();
+            if (this.connectedMonitorIndices === null) {
+                void this.syncConnectedMonitors().finally(() => {
+                    this.notifyWallpaperUpdate(targetMonitor, title, author);
+                });
+            } else {
+                this.notifyWallpaperUpdate(targetMonitor, title, author);
             }
         }
 
