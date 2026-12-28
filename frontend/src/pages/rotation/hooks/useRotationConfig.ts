@@ -162,12 +162,14 @@ export function useRotationConfig(monitors: MonitorInfo[]) {
             await Promise.all(promises);
             showNotification({ title: 'Success', message: 'All rotation settings saved successfully', color: 'green' });
             
-            try {
-                await skipMutation.mutateAsync({
-                    params: { target_monitor: 'all' }
-                });
-            } catch {
-                // ignore
+            if (!globalConfig.paused) {
+                try {
+                    await skipMutation.mutateAsync({
+                        params: { target_monitor: 'all' }
+                    });
+                } catch {
+                    // ignore
+                }
             }
 
             refetchSettings();

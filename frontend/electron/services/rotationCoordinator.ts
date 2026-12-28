@@ -77,7 +77,9 @@ export class RotationCoordinator {
     private pendingTriggerMonitors: Set<number> = new Set();
     private pendingMonitorTimeouts: Map<number, NodeJS.Timeout> = new Map();
     private activeFetchSettingsPromise: Promise<boolean> | null = null;
+    private pendingRefetchSettingsPort: number | null = null;
     private setupTimersDebounceTimeout: NodeJS.Timeout | null = null;
+    private setupTimersGeneration = 0;
     private scheduleAlignTimeout: NodeJS.Timeout | null = null;
     private scheduleCheckInterval: NodeJS.Timeout | null = null;
 
@@ -512,7 +514,15 @@ export class RotationCoordinator {
 
     public async fetchRotationSettings(port: number): Promise<boolean> {
         if (this.activeFetchSettingsPromise) {
-            return this.activeFetchSettingsPromise;
+            this.pendingRefetchSettingsPort = port;
+            return this.activeFetchSettingsPromise.then(async (prevOk) => {
+                if (this.pendingRefetchSettingsPort !== null && !this.isStopped) {
+                    const nextPort = this.pendingRefetchSettingsPort;
+                    this.pendingRefetchSettingsPort = null;
+                    return this.fetchRotationSettings(nextPort);
+                }
+                return prevOk;
+            });
         }
         this.activeFetchSettingsPromise = this.doFetchRotationSettings(port).finally(() => {
             this.activeFetchSettingsPromise = null;
@@ -612,13 +622,14 @@ export class RotationCoordinator {
     }
 
     private async executeSetupNativeTimers(port: number): Promise<void> {
+        const generation = ++this.setupTimersGeneration;
         this.nativeRotationTimers.forEach((timer) => clearInterval(timer));
         this.nativeRotationTimers.clear();
         this.pendingTriggerMonitors.clear();
         this.pendingMonitorTimeouts.forEach((timeout) => clearTimeout(timeout));
         this.pendingMonitorTimeouts.clear();
 
-        if (!this.isSupported) {
+        if (!this.isSupported || this.isStopped) {
             return;
         }
 
@@ -628,6 +639,15 @@ export class RotationCoordinator {
         }
 
         const displays = await getOrderedDisplays();
+        if (
+            generation !== this.setupTimersGeneration ||
+            this.isStopped ||
+            this.globalRotationConfig.paused ||
+            getPowerStateSuspended()
+        ) {
+            console.log('[Rotation Coordinator] Aborting timer setup (state changed while enumerating displays).');
+            return;
+        }
         if (this.updateConnectedMonitorIndices(displays)) {
             this.onMenuUpdateCallback?.();
         }
@@ -661,7 +681,17 @@ export class RotationCoordinator {
         }
     }
 
-    public async triggerNativeRotation(port: number, monitorIndex: number, skipRuleRefresh = false): Promise<void> {
+    public async triggerNativeRotation(
+        port: number,
+        monitorIndex: number,
+        skipRuleRefresh = false,
+        allowWhenPaused = false
+    ): Promise<void> {
+        if (this.isStopped || (!allowWhenPaused && this.globalRotationConfig.paused)) {
+            console.log(`[Rotation Coordinator] Rotation skipped (stopped or paused) for Monitor ${monitorIndex === -1 ? 'All' : monitorIndex + 1}.`);
+            return;
+        }
+
         if (monitorIndex !== -1 && this.pendingTriggerMonitors.has(monitorIndex)) {
             console.log(`[Rotation Coordinator] Rotation already pending for Monitor ${monitorIndex + 1}. Skipping trigger.`);
             return;
@@ -681,10 +711,15 @@ export class RotationCoordinator {
             await this.refreshActiveRotationRule(port);
         }
 
+        if (this.isStopped || (!allowWhenPaused && this.globalRotationConfig.paused)) {
+            console.log(`[Rotation Coordinator] Rotation skipped after async checks (stopped or paused) for Monitor ${monitorIndex === -1 ? 'All' : monitorIndex + 1}.`);
+            return;
+        }
+
         if (monitorIndex === -1) {
             const displays = await getOrderedDisplays();
             for (const display of displays) {
-                await this.triggerNativeRotation(port, display.index, true);
+                await this.triggerNativeRotation(port, display.index, true, allowWhenPaused);
             }
             return;
         }
@@ -850,7 +885,7 @@ export class RotationCoordinator {
             }
 
             for (const monIdx of plan.nativeMonitors) {
-                await this.triggerNativeRotation(port, monIdx, true);
+                await this.triggerNativeRotation(port, monIdx, true, true);
             }
         });
     }
@@ -1338,6 +1373,8 @@ export class RotationCoordinator {
 
     public stop(): void {
         this.isStopped = true;
+        this.setupTimersGeneration++;
+        this.pendingRefetchSettingsPort = null;
         this.clearScheduleTimers();
         if (this.setupTimersDebounceTimeout) {
             clearTimeout(this.setupTimersDebounceTimeout);
