@@ -18,6 +18,7 @@ const TASK_QUERY_TARGETS: Record<string, string[]> = {
   autotag: ['sets', 'tags', 'characters'],
   audit: ['sets'],
   scan: ['sets', 'library-paths'],
+  watcher: ['sets', 'images', 'library-paths', 'tags', 'characters'],
 };
 
 const ALL_QUERY_TARGETS = ['sets', 'tags', 'characters', 'images', 'creators', 'franchises'];
@@ -89,6 +90,17 @@ export function useTaskCacheInvalidation() {
         autoClose: CLEANUP_DELAY_MS,
         status: TaskStatus.COMPLETED,
       });
+    } else if (category === 'watcher') {
+      const summaryMessage = task.error_message?.trim() || '';
+      const hasWarning = /\b(?:error|errors|invalid)\b/i.test(summaryMessage);
+      showNotification({
+        id: taskId,
+        title: hasWarning ? 'Folder Watcher Complete (with warnings)' : 'Folder Watcher Import Complete',
+        message: summaryMessage || 'Watched inbox folder import finished successfully.',
+        color: hasWarning ? 'orange' : 'green',
+        autoClose: hasWarning ? false : CLEANUP_DELAY_MS,
+        status: TaskStatus.COMPLETED,
+      });
     }
   }, [invalidateTaskQueries, showNotification]);
 
@@ -113,6 +125,9 @@ export function useTaskCacheInvalidation() {
     } else if (category === 'scan') {
       title = 'Scan Failed';
       messagePrefix = 'Scan failed: ';
+    } else if (category === 'watcher') {
+      title = 'Folder Watcher Failed';
+      messagePrefix = 'Watcher import failed: ';
     }
 
     showNotification({

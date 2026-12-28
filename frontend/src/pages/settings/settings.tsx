@@ -18,6 +18,7 @@ import { CacheManagementSection } from './components/CacheManagementSection';
 import { LibraryPathsSection } from './components/LibraryPathsSection';
 import { ConnectedVaultsSection } from './components/ConnectedVaultsSection';
 import { ImportAiSection } from './components/ImportAiSection';
+import { WatchedFoldersSection } from './components/WatchedFoldersSection';
 import { AiAutoTaggingSection } from './components/AiAutoTaggingSection';
 import { RotationSettingsSection } from './components/RotationSettingsSection';
 import { SystemIntegrationSection } from './components/SystemIntegrationSection';
@@ -56,6 +57,7 @@ export default function Settings() {
                     <ConnectedVaultsSection />
                     <LibraryPathsSection />
                     <ImportAiSection form={form} />
+                    <WatchedFoldersSection />
                     <AiAutoTaggingSection form={form} aiModel={aiModel} />
                     <CacheManagementSection />
                     <RotationSettingsSection form={form} />
