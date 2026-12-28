@@ -167,8 +167,13 @@ async def lifespan(app: FastAPI):
                 logger.info("Cleaned up temporary imports directory", path=str(temp_dir))
             except Exception as e:
                 logger.error("Failed to clean up temporary imports directory", error=str(e), path=str(temp_dir))
+
+        from app.services.folder_watcher_service import folder_watcher_service
+        await folder_watcher_service.start()
         yield
     finally:
+        from app.services.folder_watcher_service import folder_watcher_service
+        await folder_watcher_service.stop()
         if watchdog_task is not None:
             watchdog_task.cancel()
             try:

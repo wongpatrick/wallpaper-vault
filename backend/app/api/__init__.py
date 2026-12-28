@@ -23,6 +23,7 @@ from app.api import vault
 from app.api import vault_transfer
 from app.api import image_import
 from app.api import tasks
+from app.api import watcher
 
 api_router = APIRouter()
 
@@ -47,3 +48,4 @@ api_router.include_router(library_paths.router, prefix="/library-paths", tags=["
 api_router.include_router(vault.router, prefix="/vault", tags=["vault"])
 api_router.include_router(vault_transfer.router, prefix="/vault/transfer", tags=["vault-transfer"])
 api_router.include_router(tasks.router, prefix="/tasks", tags=["tasks"])
+api_router.include_router(watcher.router, prefix="/watcher", tags=["watcher"])
