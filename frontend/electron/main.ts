@@ -13,8 +13,6 @@ import { VaultRegistryManager } from './vaultRegistry';
 import {
     type AppContext,
     HTTP_STATUS_OK,
-    HTTPS_DEFAULT_PORT,
-    HTTP_DEFAULT_PORT,
     loadInitialSettings,
     getBackendPort,
     readWindowSettings,
@@ -485,14 +483,24 @@ ipcMain.handle('open-file', async (_event, options?: { title?: string; filters?:
     return result.filePaths[0];
 });
 
-ipcMain.handle('set-wallpaper', async (_event, { imageId, monitorIndex, style }) => {
+ipcMain.handle('set-wallpaper', async (_event, { imageId, monitorIndex, style, vaultId }: { imageId: number; monitorIndex: number | string; style?: string; vaultId?: string }) => {
     if (!isNativeWallpaperSupported) {
         return { success: false, error: `Setting wallpapers is not supported on ${process.platform}` };
     }
     const port = getBackendPort();
-    const activeVault = vaultRegistryManager?.getActiveVault();
-    const baseUrl = activeVault ? activeVault.url : `http://127.0.0.1:${port}`;
-    const apiKey = activeVault?.apiKey || '';
+    const mainVault = vaultRegistryManager?.getMainVault();
+    const mainApiKey = mainVault?.apiKey || '';
+
+    const registryVaults = vaultRegistryManager?.getRegistry().vaults ?? [];
+    const explicitVault = vaultId
+        ? registryVaults.find(v => v.vaultId === vaultId || v.id === vaultId)
+        : undefined;
+    const sourceVault = explicitVault || vaultRegistryManager?.getActiveVault();
+    const isMainSource = !sourceVault || sourceVault.kind === 'main' || sourceVault.isLocal;
+    const resolvedRemoteVaultId = !isMainSource ? (sourceVault?.vaultId || vaultId || undefined) : undefined;
+
+    const baseUrl = sourceVault ? sourceVault.url : `http://127.0.0.1:${port}`;
+    const apiKey = sourceVault?.apiKey || '';
 
     const parsedMonitorIndex = typeof monitorIndex === 'number' ? monitorIndex : parseInt(String(monitorIndex), 10);
     const effectiveStyle = style || 'fill';
@@ -536,25 +544,27 @@ ipcMain.handle('set-wallpaper', async (_event, { imageId, monitorIndex, style })
                 fileStream.close();
                 try {
                     const targetMonitorStr = parsedMonitorIndex === -1 ? 'all' : String(parsedMonitorIndex);
-                    rotationCoordinator.recordManualWallpaper(targetMonitorStr, imageId);
+                    rotationCoordinator.recordManualWallpaper(targetMonitorStr, imageId, resolvedRemoteVaultId ?? null);
 
                     await setWallpaperNatively(tempPath, parsedMonitorIndex, effectiveStyle);
 
                     const postData = JSON.stringify({
                         image_id: imageId,
+                        ...(resolvedRemoteVaultId ? { vault_id: resolvedRemoteVaultId } : {}),
                         target_monitor: targetMonitorStr,
                         style: effectiveStyle
                     });
 
-                    const postReq = client.request({
-                        hostname: parsedUrl.hostname,
-                        port: parsedUrl.port || (isHttps ? HTTPS_DEFAULT_PORT : HTTP_DEFAULT_PORT),
+                    // Always record active wallpaper state on the Main Vault rotation host
+                    const postReq = http.request({
+                        hostname: '127.0.0.1',
+                        port,
                         path: '/api/rotation-history/set-wallpaper',
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
                             'Content-Length': Buffer.byteLength(postData),
-                            ...(apiKey ? { 'X-API-Key': apiKey } : {})
+                            ...(mainApiKey ? { 'X-API-Key': mainApiKey } : {})
                         }
                     }, (apiRes) => {
                         apiRes.resume();
@@ -563,7 +573,7 @@ ipcMain.handle('set-wallpaper', async (_event, { imageId, monitorIndex, style })
                     });
 
                     postReq.on('error', (err) => {
-                        console.error('[Main IPC] Failed to inform backend of wallpaper update:', err);
+                        console.error('[Main IPC] Failed to inform rotation host of wallpaper update:', err);
                         rotationCoordinator.fetchCurrentWallpaperInfo(port);
                         resolve({ success: true });
                     });

@@ -58,6 +58,96 @@ def _apply_orientation_filter(
 
     return query
 
+async def _build_random_image_query(
+    db: AsyncSession,
+    tags: Optional[list[str]] = None,
+    aspect_ratio_label: Optional[str] = None,
+    min_width: Optional[int] = None,
+    min_height: Optional[int] = None,
+    creator_id: Optional[int] = None,
+    playlist_id: Optional[int] = None,
+    rating: Optional[str] = None,
+    orientation: Optional[str] = None,
+):
+    """Builds the filtered SQLAlchemy query for eligible non-blacklisted rotation images."""
+    query = select(Image).join(Image.set)
+
+    # Always exclude blacklisted wallpapers
+    query = query.filter(Image.is_blacklisted.is_(False))
+
+    if tags:
+        from app.models.tag import Tag
+        for tag_str in tags:
+            query = query.filter(Set.tags.any(Tag.name.icontains(tag_str)))
+
+    if aspect_ratio_label:
+        # Standardise formatting variations like '16:9', '16x9', '16/9'
+        variations = {
+            aspect_ratio_label,
+            aspect_ratio_label.replace(":", "x"),
+            aspect_ratio_label.replace("x", ":"),
+            aspect_ratio_label.replace("/", "x"),
+            aspect_ratio_label.replace("/", ":"),
+        }
+        query = query.filter(Image.aspect_ratio_label.in_(variations))
+
+    query = _apply_orientation_filter(query, orientation=orientation)
+
+    if min_width:
+        query = query.filter(Image.width >= min_width)
+
+    if min_height:
+        query = query.filter(Image.height >= min_height)
+
+    if creator_id:
+        query = query.join(Set.creators).filter(Creator.id == creator_id)
+
+    if playlist_id:
+        from app.models.playlist import Playlist
+        res_pl = await db.execute(select(Playlist).filter(Playlist.id == playlist_id))
+        playlist = res_pl.scalar_one_or_none()
+        if playlist and playlist.is_smart:
+            from app.crud.playlist import apply_smart_playlist_rules_to_query
+            query = apply_smart_playlist_rules_to_query(query, playlist.rules)
+        else:
+            from app.models.playlist import PlaylistImage
+            query = query.join(Image.playlist_images).filter(PlaylistImage.playlist_id == playlist_id)
+
+    if rating:
+        query = query.filter(Image.rating == rating)
+
+    return query
+
+
+async def get_random_eligible_counts(
+    db: AsyncSession,
+    tags: Optional[list[str]] = None,
+    aspect_ratio_label: Optional[str] = None,
+    min_width: Optional[int] = None,
+    min_height: Optional[int] = None,
+    creator_id: Optional[int] = None,
+    playlist_id: Optional[int] = None,
+    rating: Optional[str] = None,
+    orientation: Optional[str] = None,
+) -> tuple[int, int]:
+    """Returns (eligible_count, favorite_count) for non-blacklisted images matching filters."""
+    base_query = await _build_random_image_query(
+        db,
+        tags=tags,
+        aspect_ratio_label=aspect_ratio_label,
+        min_width=min_width,
+        min_height=min_height,
+        creator_id=creator_id,
+        playlist_id=playlist_id,
+        rating=rating,
+        orientation=orientation,
+    )
+    subq = base_query.with_only_columns(Image.id, Image.is_favorite).distinct().subquery()
+    total_res = await db.execute(select(func.count()).select_from(subq))
+    fav_res = await db.execute(select(func.count()).select_from(subq).where(subq.c.is_favorite.is_(True)))
+    return int(total_res.scalar() or 0), int(fav_res.scalar() or 0)
+
+
 async def get_random_image(
     db: AsyncSession, 
     tags: Optional[list[str]] = None, 
@@ -87,51 +177,17 @@ async def get_random_image(
     Returns:
         A random Image object matching the filters, or None if no match is found.
     """
-    query = select(Image).join(Image.set)
-    
-    # Always exclude blacklisted wallpapers
-    query = query.filter(Image.is_blacklisted.is_(False))
-    
-    if tags:
-        from app.models.tag import Tag
-        for tag_str in tags:
-            query = query.filter(Set.tags.any(Tag.name.icontains(tag_str)))
-            
-    if aspect_ratio_label:
-        # Standardise formatting variations like '16:9', '16x9', '16/9'
-        variations = {
-            aspect_ratio_label,
-            aspect_ratio_label.replace(":", "x"),
-            aspect_ratio_label.replace("x", ":"),
-            aspect_ratio_label.replace("/", "x"),
-            aspect_ratio_label.replace("/", ":")
-        }
-        query = query.filter(Image.aspect_ratio_label.in_(variations))
-        
-    query = _apply_orientation_filter(query, orientation=orientation)
-        
-    if min_width:
-        query = query.filter(Image.width >= min_width)
-        
-    if min_height:
-        query = query.filter(Image.height >= min_height)
-        
-    if creator_id:
-        query = query.join(Set.creators).filter(Creator.id == creator_id)
-
-    if playlist_id:
-        from app.models.playlist import Playlist
-        res_pl = await db.execute(select(Playlist).filter(Playlist.id == playlist_id))
-        playlist = res_pl.scalar_one_or_none()
-        if playlist and playlist.is_smart:
-            from app.crud.playlist import apply_smart_playlist_rules_to_query
-            query = apply_smart_playlist_rules_to_query(query, playlist.rules)
-        else:
-            from app.models.playlist import PlaylistImage
-            query = query.join(Image.playlist_images).filter(PlaylistImage.playlist_id == playlist_id)
-
-    if rating:
-        query = query.filter(Image.rating == rating)
+    query = await _build_random_image_query(
+        db,
+        tags=tags,
+        aspect_ratio_label=aspect_ratio_label,
+        min_width=min_width,
+        min_height=min_height,
+        creator_id=creator_id,
+        playlist_id=playlist_id,
+        rating=rating,
+        orientation=orientation,
+    )
 
     # Implement weighted random favoring favorites
     if favorite_probability is not None:

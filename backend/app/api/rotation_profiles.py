@@ -63,7 +63,9 @@ async def save_profile(
         "wallpaper_rotation_interval",
         "favorite_rotation_probability",
         "wallpaper_rotation_source",
+        "wallpaper_rotation_vault_ids",
         "wallpaper_rotation_playlist_id",
+        "wallpaper_rotation_playlist_vault_id",
         "wallpaper_rotation_target_monitor",
         "wallpaper_rotation_style"
     }

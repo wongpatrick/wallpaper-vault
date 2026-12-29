@@ -1117,4 +1117,170 @@ describe('RotationCoordinator', () => {
         expect(r2).toBe(true);
         expect(doFetchSpy).toHaveBeenCalledTimes(2);
     });
+
+    it('routes triggerNativeRotation to /api/rotation/random/file when multi-vault pool or remote vault playlist is configured', async () => {
+        const fs = await import('node:fs');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const httpModule = await import('node:http');
+        const { PassThrough } = await import('node:stream');
+        const { app } = await import('electron');
+        const { psDaemon } = await import('./powerShellDaemon');
+
+        const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wv-multivault-rot-'));
+        vi.spyOn(app, 'getPath').mockReturnValue(tempDir);
+        vi.spyOn(psDaemon, 'run').mockResolvedValue('false');
+        vi.spyOn(monitorLayout, 'setWallpaperNatively').mockResolvedValue(undefined);
+
+        const requestedUrls: string[] = [];
+        vi.spyOn(httpModule.default, 'get').mockImplementation(((url: any, cb: any) => {
+            requestedUrls.push(String(url));
+            const res = new PassThrough() as any;
+            res.statusCode = 200;
+            res.headers = { 'content-type': 'image/jpeg' };
+            process.nextTick(() => {
+                cb(res);
+                res.end(Buffer.from('fake-jpeg'));
+            });
+            const req = new EventEmitter() as any;
+            req.destroy = vi.fn();
+            return req;
+        }) as any);
+
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, true);
+        (coordinator as any).globalRotationConfig = {
+            mode: 'native',
+            interval: 15,
+            source: 'entire_library',
+            vaultIds: 'all',
+            playlistId: '',
+            playlistVaultId: '',
+            favoriteProbability: 0.4,
+            style: 'fill',
+            paused: false
+        };
+        (coordinator as any).monitorConfigs = new Map([
+            [
+                1,
+                {
+                    enabled: true,
+                    mode: 'native',
+                    interval: 10,
+                    source: 'playlist',
+                    vaultIds: 'main',
+                    playlistId: '99',
+                    playlistVaultId: 'v-nas-uuid',
+                    favoriteProbability: 0.5,
+                    style: 'fit'
+                }
+            ]
+        ]);
+
+        vi.useRealTimers();
+
+        await coordinator.triggerNativeRotation(8000, 0, true);
+        await coordinator.triggerNativeRotation(8000, 1, true);
+
+        const url0 = new URL(requestedUrls[0]);
+        expect(url0.pathname).toBe('/api/rotation/random/file');
+        expect(url0.searchParams.get('source')).toBe('entire_library');
+        expect(url0.searchParams.get('vault_ids')).toBe('all');
+
+        const url1 = new URL(requestedUrls[1]);
+        expect(url1.pathname).toBe('/api/rotation/random/file');
+        expect(url1.searchParams.get('source')).toBe('playlist');
+        expect(url1.searchParams.get('playlist_id')).toBe('99');
+        expect(url1.searchParams.get('playlist_vault_id')).toBe('v-nas-uuid');
+
+        coordinator.stop();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    it('routes favorite, blacklist, and previous hotkeys across vaults using vault-image proxy endpoints', async () => {
+        const httpModule = await import('node:http');
+        const { PassThrough } = await import('node:stream');
+
+        const coordinator = new RotationCoordinator(mockContext, undefined, undefined, false);
+        (coordinator as any).connectedMonitorIndices = new Set([0]);
+        coordinator.handleRotationEvent(
+            8000,
+            {
+                id: 777,
+                vault_id: 'v-ext',
+                vault_label: 'External Drive',
+                set_title: 'Neon City',
+                creator_names: ['Nova']
+            },
+            '0'
+        );
+
+        expect(coordinator.getActiveMonitorWallpapers().get('0')).toEqual({
+            title: 'Neon City',
+            author: 'Nova (External Drive)'
+        });
+
+        vi.spyOn(httpModule.default, 'get').mockImplementation(((url: any, cb: any) => {
+            const parsed = new URL(String(url));
+            const res = new PassThrough() as any;
+            res.statusCode = 200;
+            res.headers = { 'content-type': 'application/json' };
+            const body = parsed.pathname === '/api/rotation-history/history'
+                ? JSON.stringify([
+                    { id: 777, vault_id: 'v-ext', filename: 'current.jpg' },
+                    { id: 777, vault_id: null, filename: 'same_id_on_main.jpg' }
+                ])
+                : JSON.stringify({ id: 777, vault_id: 'v-ext', is_favorite: false });
+            process.nextTick(() => {
+                cb(res);
+                res.end(Buffer.from(body));
+            });
+            const req = new EventEmitter() as any;
+            req.destroy = vi.fn();
+            return req;
+        }) as any);
+
+        const sentRequests: Array<{ method?: string; path?: string; body: string }> = [];
+        vi.spyOn(httpModule.default, 'request').mockImplementation(((opts: any, cb: any) => {
+            const record = { method: opts.method, path: opts.path, body: '' };
+            sentRequests.push(record);
+            const req = new EventEmitter() as any;
+            req.write = (chunk: any) => { record.body += String(chunk); };
+            req.end = () => {
+                const res = new PassThrough() as any;
+                res.statusCode = 200;
+                process.nextTick(() => {
+                    cb(res);
+                    res.end(Buffer.from(JSON.stringify({ is_favorite: true })));
+                });
+            };
+            return req;
+        }) as any);
+
+        vi.useRealTimers();
+
+        const favRes = await coordinator.favoriteCurrentWallpaper(8000);
+        expect(favRes).toEqual({ success: true, isFavorite: true });
+        expect(sentRequests[0]).toMatchObject({
+            method: 'PATCH',
+            path: '/api/rotation-history/vault-image/v-ext/777'
+        });
+
+        const blRes = await coordinator.blacklistCurrentWallpaper(8000);
+        expect(blRes).toEqual({ success: true });
+        expect(sentRequests[1]).toMatchObject({
+            method: 'PATCH',
+            path: '/api/rotation-history/vault-image/v-ext/777'
+        });
+
+        // Previous wallpaper distinguishes id 777 on v-ext from id 777 on Main Vault!
+        const prevRes = await coordinator.previousWallpaper(8000);
+        expect(prevRes).toEqual({ success: true });
+        const setWpCall = sentRequests.find((r) => r.path === '/api/rotation-history/set-wallpaper');
+        expect(setWpCall).toBeDefined();
+        expect(JSON.parse(setWpCall!.body)).toEqual({
+            image_id: 777,
+            target_monitor: 'all',
+            style: 'fill'
+        });
+    });
 });

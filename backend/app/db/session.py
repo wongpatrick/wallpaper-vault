@@ -107,7 +107,7 @@ def run_startup_migrations(connection):
         )
     """))
 
-    # Ensure rotation_history has vault_id and vault_image_id columns
+    # Ensure rotation_history has vault_id, vault_image_id, and metadata_json columns
     res_rh = connection.execute(text("PRAGMA table_info(rotation_history)")).fetchall()
     if res_rh:
         rh_cols = [row[1] for row in res_rh]
@@ -116,6 +116,17 @@ def run_startup_migrations(connection):
             connection.execute(text("CREATE INDEX IF NOT EXISTS ix_rotation_history_vault_id ON rotation_history(vault_id)"))
         if "vault_image_id" not in rh_cols:
             connection.execute(text("ALTER TABLE rotation_history ADD COLUMN vault_image_id INTEGER"))
+        if "metadata_json" not in rh_cols:
+            connection.execute(text("ALTER TABLE rotation_history ADD COLUMN metadata_json TEXT"))
+
+    # Ensure rotation_rules has vault_ids and playlist_vault_id columns
+    res_rr = connection.execute(text("PRAGMA table_info(rotation_rules)")).fetchall()
+    if res_rr:
+        rr_cols = [row[1] for row in res_rr]
+        if "vault_ids" not in rr_cols:
+            connection.execute(text("ALTER TABLE rotation_rules ADD COLUMN vault_ids TEXT"))
+        if "playlist_vault_id" not in rr_cols:
+            connection.execute(text("ALTER TABLE rotation_rules ADD COLUMN playlist_vault_id TEXT"))
 
     # Ensure library_paths table exists
     connection.execute(text("""

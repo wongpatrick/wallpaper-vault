@@ -48,7 +48,9 @@ async def create_rotation_rule(db: AsyncSession, rule: RotationRuleCreate) -> Ro
         start_time=rule.start_time,
         end_time=rule.end_time,
         source=rule.source,
+        vault_ids=rule.vault_ids,
         playlist_id=rule.playlist_id,
+        playlist_vault_id=rule.playlist_vault_id,
         style=rule.style
     )
     db.add(db_rule)

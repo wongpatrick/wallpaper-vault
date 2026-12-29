@@ -8,6 +8,7 @@ import { IconLink } from '@tabler/icons-react';
 import { getImageUrl } from '../../../utils/imageUrl';
 import type { MonitorInfo } from '../hooks/useMonitors';
 import type { ConfigState } from '../hooks/useRotationConfig';
+import { useRotationHost } from '../hooks/useRotationHost';
 import type { ImageDetail } from '../../../api/model';
 
 interface MonitorGridProps {
@@ -35,6 +36,8 @@ export function MonitorGrid({
     currentImage,
     resolveImageFromPath,
 }: MonitorGridProps) {
+    const { getHostImageUrl, hostBaseUrl, hostApiKey } = useRotationHost();
+
     const monitorLayout = useMemo(() => {
         if (monitors.length === 0) return null;
 
@@ -57,41 +60,54 @@ export function MonitorGrid({
         return { minX, minY, totalWidth, totalHeight };
     }, [monitors]);
 
+    const resolveSettingImageRefUrl = (rawVal?: string) => {
+        if (!rawVal) return null;
+        if (rawVal.includes(':')) {
+            const sep = rawVal.lastIndexOf(':');
+            const vId = rawVal.slice(0, sep);
+            const idNum = parseInt(rawVal.slice(sep + 1), 10);
+            if (!Number.isNaN(idNum) && vId) {
+                return getHostImageUrl({ id: idNum, vault_id: vId });
+            }
+        }
+        return getImageUrl(rawVal, undefined, hostBaseUrl, hostApiKey);
+    };
+
     const getMonitorThumbnail = (monitorIndex: number) => {
+        const monitorKey = String(monitorIndex);
+        const active = activeWallpapers[monitorKey];
+        if (active) return getHostImageUrl(active);
+        
+        if (currentMonitors && currentMonitors[monitorKey]) {
+            const img = currentMonitors[monitorKey];
+            return getHostImageUrl(img);
+        }
+
         const sysWallpaper = systemWallpapers.find(w => w.comIndex === monitorIndex);
         if (sysWallpaper && sysWallpaper.wallpaper) {
             const resolvedId = resolveImageFromPath(sysWallpaper.wallpaper);
             if (resolvedId) {
-                return getImageUrl(resolvedId);
+                return getImageUrl(resolvedId, undefined, hostBaseUrl, hostApiKey);
             }
-        }
-
-        const monitorKey = String(monitorIndex);
-        const active = activeWallpapers[monitorKey];
-        if (active) return getImageUrl(active.id, active.phash || active.file_size || undefined);
-        
-        if (currentMonitors && currentMonitors[monitorKey]) {
-            const img = currentMonitors[monitorKey];
-            return getImageUrl(img.id, img.phash || img.file_size || undefined);
         }
 
         const activeImgId = dbSettings?.find(s => s.key === `monitor_${monitorIndex}_active_image_id`)?.value;
         if (activeImgId) {
-            return getImageUrl(activeImgId);
+            return resolveSettingImageRefUrl(activeImgId);
         }
         
         if (currentMonitors && currentMonitors['global']) {
             const img = currentMonitors['global'];
-            return getImageUrl(img.id, img.phash || img.file_size || undefined);
+            return getHostImageUrl(img);
         }
 
         const globalImgId = dbSettings?.find(s => s.key === 'wallpaper_active_image_id')?.value;
         if (globalImgId) {
-            return getImageUrl(globalImgId);
+            return resolveSettingImageRefUrl(globalImgId);
         }
         
         if (currentImage) {
-            return getImageUrl(currentImage.id, currentImage.phash || currentImage.file_size || undefined);
+            return getHostImageUrl(currentImage);
         }
         
         return null;

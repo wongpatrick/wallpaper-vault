@@ -38,13 +38,81 @@ export function formatDays(daysCsv?: string | null): string {
 export interface PlaylistOption {
     id: number;
     name: string;
+    vaultId?: string | null;
+    vaultLabel?: string;
+    isSmart?: boolean;
+    isCrossVault?: boolean;
+}
+
+export type VaultPoolMode = 'main' | 'all' | 'custom';
+
+export function parseVaultIdsSetting(raw?: string | null): { mode: VaultPoolMode; selectedVaultKeys: string[] } {
+    const cleaned = (raw ?? '').trim();
+    if (!cleaned || cleaned.toLowerCase() === 'main') {
+        return { mode: 'main', selectedVaultKeys: ['main'] };
+    }
+    if (cleaned.toLowerCase() === 'all') {
+        return { mode: 'all', selectedVaultKeys: [] };
+    }
+    if (cleaned.startsWith('[')) {
+        try {
+            const parsed = JSON.parse(cleaned);
+            if (Array.isArray(parsed)) {
+                const keys = parsed.map((v) => String(v).trim()).filter(Boolean);
+                return keys.length > 0
+                    ? { mode: 'custom', selectedVaultKeys: keys }
+                    : { mode: 'main', selectedVaultKeys: ['main'] };
+            }
+        } catch {
+            // fall through to CSV parse
+        }
+    }
+    const keys = cleaned.split(',').map((v) => v.trim()).filter(Boolean);
+    return keys.length > 0
+        ? { mode: 'custom', selectedVaultKeys: keys }
+        : { mode: 'main', selectedVaultKeys: ['main'] };
+}
+
+export function serializeVaultIdsSetting(mode: VaultPoolMode, selectedVaultKeys: string[]): string {
+    if (mode === 'all') return 'all';
+    if (mode === 'main') return 'main';
+    const clean = Array.from(new Set(selectedVaultKeys.map((k) => k.trim()).filter(Boolean)));
+    if (clean.length === 0) return 'main';
+    if (clean.length === 1 && clean[0] === 'main') return 'main';
+    return JSON.stringify(clean);
+}
+
+export function encodePlaylistSelectValue(playlistId?: string | number | null, playlistVaultId?: string | null): string {
+    if (playlistId === null || playlistId === undefined || playlistId === '') return '';
+    const vId = (playlistVaultId ?? '').trim();
+    if (!vId || vId === 'main' || vId === 'local-vault') {
+        return String(playlistId);
+    }
+    return `${vId}:${playlistId}`;
+}
+
+export function decodePlaylistSelectValue(encoded?: string | null): { playlistId: string; playlistVaultId: string } {
+    const clean = (encoded ?? '').trim();
+    if (!clean) return { playlistId: '', playlistVaultId: '' };
+    const sepIdx = clean.lastIndexOf(':');
+    if (sepIdx === -1) {
+        return { playlistId: clean, playlistVaultId: '' };
+    }
+    const vaultPart = clean.slice(0, sepIdx);
+    const idPart = clean.slice(sepIdx + 1);
+    if (vaultPart === 'main' || vaultPart === 'local-vault') {
+        return { playlistId: idPart, playlistVaultId: '' };
+    }
+    return { playlistId: idPart, playlistVaultId: vaultPart };
 }
 
 export type RuleFormData = {
     name: string;
     enabled: number;
     source: RuleSource;
+    vault_ids?: string | null;
     playlist_id?: number | null;
+    playlist_vault_id?: string | null;
     style?: WallpaperStyle | null;
     start_date?: string | null;
     end_date?: string | null;

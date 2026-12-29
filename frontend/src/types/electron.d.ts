@@ -82,7 +82,7 @@ export interface ElectronProcessAPI {
 export interface ElectronWallpaperAPI {
     getMonitors: (forceRefresh?: boolean) => Promise<MonitorInfo[]>;
     getSystemWallpapers: () => Promise<Array<{ comIndex: number; wallpaper: string }>>;
-    setWallpaper: (imageId: number, monitorIndex: number, style: WallpaperStyle) => Promise<{ success: boolean; error?: string }>;
+    setWallpaper: (imageId: number, monitorIndex: number, style: WallpaperStyle, vaultId?: string) => Promise<{ success: boolean; error?: string }>;
     onDisplaysChanged: (callback: () => void) => () => void;
 }
 

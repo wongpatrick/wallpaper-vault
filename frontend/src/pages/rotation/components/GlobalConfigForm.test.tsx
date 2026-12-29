@@ -174,4 +174,93 @@ describe('GlobalConfigForm scheduled rule status indicators', () => {
         expect(screen.getByText('Per-Monitor Override Active')).toBeInTheDocument();
         expect(screen.queryByText('Inheriting Scheduled Rule: Night Mode')).not.toBeInTheDocument();
     });
+
+    it('renders Vault Pool selector when multiple vaults are connected and updates vaultIds / cross-vault playlists', async () => {
+        useGetActiveRuleMock.mockReturnValue({
+            data: {
+                id: 9,
+                name: 'Multi-Vault Rule',
+                source: 'entire_library',
+                vault_ids: 'all'
+            },
+            refetch: vi.fn()
+        });
+
+        const setGlobalConfig = vi.fn();
+        const availableVaults = [
+            {
+                vaultKey: 'main',
+                entryId: 'local-vault',
+                label: 'Main Vault',
+                isMain: true,
+                isOnline: true,
+                url: 'http://127.0.0.1:8000',
+                entry: { id: 'local-vault', label: 'Main Vault', url: 'http://127.0.0.1:8000', isLocal: true, kind: 'main' as const }
+            },
+            {
+                vaultKey: 'v-nas',
+                entryId: 'remote-1',
+                vaultId: 'v-nas',
+                label: 'NAS Vault',
+                isMain: false,
+                isOnline: true,
+                url: 'http://192.168.1.50:8000',
+                entry: { id: 'remote-1', label: 'NAS Vault', url: 'http://192.168.1.50:8000', isLocal: false, kind: 'remote' as const, vaultId: 'v-nas' }
+            }
+        ];
+
+        const { rerender } = render(
+            <RotationFormProvider
+                value={buildContextValue({
+                    availableVaults,
+                    setGlobalConfig,
+                    globalConfig: {
+                        mode: 'native',
+                        interval: 15,
+                        favProb: 40,
+                        source: 'entire_library',
+                        vaultIds: '["main","v-nas"]',
+                        playlistId: '',
+                        playlistVaultId: '',
+                        style: 'fill',
+                        paused: false
+                    }
+                })}
+            >
+                <GlobalConfigForm />
+            </RotationFormProvider>
+        );
+
+        expect(screen.getByText(/Entire Library \(All Online Vaults\)/)).toBeInTheDocument();
+        expect(screen.getByText('Vault Pool')).toBeInTheDocument();
+        expect(screen.getByText('Included Vaults')).toBeInTheDocument();
+
+        rerender(
+            <RotationFormProvider
+                value={buildContextValue({
+                    availableVaults,
+                    playlists: [
+                        { id: 1, name: 'Local Chill', vaultId: null, vaultLabel: 'Main Vault' },
+                        { id: 7, name: 'NAS Smart Scenery', vaultId: 'v-nas', vaultLabel: 'NAS Vault', isSmart: true }
+                    ],
+                    globalConfig: {
+                        mode: 'displayfusion',
+                        interval: 15,
+                        favProb: 40,
+                        source: 'playlist',
+                        vaultIds: 'main',
+                        playlistId: '7',
+                        playlistVaultId: 'v-nas',
+                        style: 'fill',
+                        paused: false
+                    }
+                })}
+            >
+                <GlobalConfigForm />
+            </RotationFormProvider>
+        );
+
+        expect(screen.getByText('Playlist Source')).toBeInTheDocument();
+        expect(screen.getByText('Multi-Vault Proxy URL:')).toBeInTheDocument();
+    });
 });

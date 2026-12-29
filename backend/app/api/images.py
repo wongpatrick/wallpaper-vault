@@ -16,6 +16,7 @@ from app.services import duplicate_service, image_service
 from app.schemas.image import (
     Image, ImageUpdate, ImageCreate, ImageBulkUpdate, ImageBulkMove,
     DuplicateGroup, DuplicateResolutionRequest, ImagePage, ImageDetail,
+    ImageWithContext, RandomEligibleCountResponse,
     ImageCropRequest, ImageCropResponse
 )
 from app.models.image import Image as ImageModel
@@ -206,6 +207,32 @@ async def read_random_image_file_path(
         content_disposition_type="inline"
     )
 
+@router.get("/random/count", response_model=RandomEligibleCountResponse)
+async def read_random_eligible_count(
+    tags: Optional[List[str]] = Query(None),
+    ratio: Optional[str] = Query(None, alias="aspect_ratio_label"),
+    min_w: Optional[int] = Query(None, alias="min_width"),
+    min_h: Optional[int] = Query(None, alias="min_height"),
+    creator_id: Optional[int] = None,
+    playlist_id: Optional[int] = None,
+    rating: Optional[str] = Query(None),
+    orientation: Optional[str] = Query(None),
+    db: AsyncSession = Depends(get_db),
+) -> RandomEligibleCountResponse:
+    """Return eligible and favorite non-blacklisted image counts for proportional multi-vault rotation."""
+    eligible, favorites = await crud_image.get_random_eligible_counts(
+        db,
+        tags=tags,
+        aspect_ratio_label=ratio,
+        min_width=min_w,
+        min_height=min_h,
+        creator_id=creator_id,
+        playlist_id=playlist_id,
+        rating=rating,
+        orientation=orientation,
+    )
+    return RandomEligibleCountResponse(eligible_count=eligible, favorite_count=favorites)
+
 @router.get("/random", response_model=Image)
 async def read_random_image(
     tags: Optional[List[str]] = Query(None),
@@ -296,6 +323,17 @@ async def read_random_image_file(
         target_height=target_height,
         output_format=output_format,
     )
+
+@router.get("/{image_id}/context", response_model=ImageWithContext)
+async def read_image_context(
+    image_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> ImageWithContext:
+    """Retrieve an image together with its parent set title and creator names."""
+    db_image = await crud_image.get_image(db, image_id=image_id)
+    if db_image is None:
+        raise HTTPException(status_code=404, detail="Image not found")
+    return map_image_to_context_schema(db_image)
 
 @router.get("/{image_id}", response_model=ImageDetail)
 async def read_image(

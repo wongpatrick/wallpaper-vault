@@ -238,6 +238,11 @@ export class VaultRegistryManager {
         return this.data;
     }
 
+    public getMainVault(): VaultEntry {
+        const reg = this.getRegistry();
+        return reg.vaults.find(v => v.kind === 'main' || v.isLocal) || reg.vaults[0];
+    }
+
     public getActiveVault(): VaultEntry {
         const reg = this.getRegistry();
         const active = reg.vaults.find(v => v.id === reg.activeVaultId);
@@ -347,7 +352,7 @@ export class VaultRegistryManager {
 
         await this.saveRegistry();
         this.notifyUpdate();
-        this.pushHealthToBackend();
+        this.pushHealthToBackend(vault);
         return this.data;
     }
 
@@ -719,7 +724,7 @@ export class VaultRegistryManager {
         }, HEALTH_CHECK_INTERVAL_MS);
     }
 
-    private pushHealthToBackend(): void {
+    private pushHealthToBackend(removedVault?: VaultEntry): void {
         const localPort = this.getLocalPort();
         const localVault = this.data.vaults.find((v) => v.isLocal);
         const localApiKey = localVault?.apiKey || '';
@@ -730,9 +735,19 @@ export class VaultRegistryManager {
                 vault_id: v.vaultId,
                 url: v.url,
                 is_online: v.status === 'online',
-                vault_name: v.vaultName || v.label,
+                vault_name: v.label || v.vaultName,
                 api_key: v.apiKey || null
             }));
+
+        if (removedVault?.vaultId) {
+            updates.push({
+                vault_id: removedVault.vaultId,
+                url: removedVault.url,
+                is_online: false,
+                vault_name: removedVault.label || removedVault.vaultName,
+                api_key: removedVault.apiKey || null
+            });
+        }
 
         if (updates.length === 0) return;
 

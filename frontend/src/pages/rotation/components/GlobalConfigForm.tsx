@@ -1,21 +1,30 @@
 /**
  * @file Global rotation configuration form component.
  * Module: Global Config Form
- * Description: Renders rotation mode, style, source, playlist, probability, and interval settings using RotationFormContext.
+ * Description: Renders rotation mode, style, source, multi-vault pool, playlist, probability, and interval settings using RotationFormContext.
  */
 import { useEffect, useMemo } from 'react';
 import {
-    Paper, Select, Button, Stack, Tabs, Switch,
-    Box, Text, Badge, Slider, NumberInput, Alert, Group
+    Paper, Select, MultiSelect, Button, Stack, Tabs, Switch,
+    Box, Text, Badge, Slider, NumberInput, Alert, Group, CopyButton, ActionIcon, Tooltip, Code
 } from '@mantine/core';
 import {
-    IconSettings, IconClock, IconDeviceDesktop, IconInfoCircle
+    IconSettings, IconClock, IconDeviceDesktop, IconInfoCircle, IconCopy, IconCheck
 } from '@tabler/icons-react';
 import { useGetActiveRuleApiRotationRulesActiveGet } from '../../../api/generated/rotation-rules/rotation-rules';
 import type { RotationRule } from '../../../api/model/rotationRule';
 import { RotationRulesManager } from '../../../components/RotationRulesManager';
+import {
+    decodePlaylistSelectValue,
+    encodePlaylistSelectValue,
+    parseVaultIdsSetting,
+    serializeVaultIdsSetting,
+    type PlaylistOption,
+    type VaultPoolMode
+} from '../../../types/rotation';
 import type { MonitorInfo } from '../hooks/useMonitors';
 import type { ConfigState } from '../hooks/useRotationConfig';
+import { useRotationHost, type RotationVaultOption } from '../hooks/useRotationHost';
 import { useRotationFormContext } from '../context/RotationFormContext';
 import { ProfileManagerCard } from './ProfileManagerCard';
 import { DisplayFusionStatus } from './DisplayFusionStatus';
@@ -25,7 +34,9 @@ const DEFAULT_CONFIG_STATE: ConfigState = {
     interval: 15,
     favProb: 40,
     source: 'entire_library',
+    vaultIds: 'main',
     playlistId: '',
+    playlistVaultId: '',
     style: 'fill',
     overrideEnabled: false
 };
@@ -47,11 +58,31 @@ function getMonitorDisplayName(monitors: MonitorInfo[], tabKey: string): string 
 
 function formatRuleTargetSummary(
     rule: RotationRule,
-    playlists: Array<{ id: number; name: string }> | undefined
+    playlists: PlaylistOption[] | undefined,
+    availableVaults: RotationVaultOption[]
 ): string {
-    const sourceLabel = rule.source === 'playlist'
-        ? `Playlist: ${playlists?.find(p => p.id === rule.playlist_id)?.name ?? `#${rule.playlist_id ?? ''}`}`
-        : 'Source: Entire Library';
+    if (rule.source === 'playlist') {
+        const ruleVault = rule.playlist_vault_id || null;
+        const match = playlists?.find(
+            (p) =>
+                p.id === rule.playlist_id &&
+                ((p.vaultId || null) === ruleVault || (!ruleVault && !p.vaultId))
+        );
+        const vaultName = ruleVault
+            ? availableVaults.find((v) => v.vaultKey === ruleVault || v.vaultId === ruleVault)?.label
+            : undefined;
+        const baseName = match?.name ?? `#${rule.playlist_id ?? ''}`;
+        const sourceLabel = vaultName ? `Playlist: ${baseName} (${vaultName})` : `Playlist: ${baseName}`;
+        return rule.style ? `${sourceLabel}, Style: ${rule.style}` : sourceLabel;
+    }
+
+    const parsedPool = parseVaultIdsSetting(rule.vault_ids);
+    let sourceLabel = 'Source: Entire Library';
+    if (parsedPool.mode === 'all') {
+        sourceLabel = 'Source: Entire Library (All Online Vaults)';
+    } else if (parsedPool.mode === 'custom') {
+        sourceLabel = `Source: Entire Library (${parsedPool.selectedVaultKeys.length} Vaults)`;
+    }
     return rule.style ? `${sourceLabel}, Style: ${rule.style}` : sourceLabel;
 }
 
@@ -65,11 +96,20 @@ export function GlobalConfigForm() {
         monitorConfigs,
         setMonitorConfigs,
         playlists,
+        availableVaults: contextVaults,
+        hostBaseUrl: contextHostBaseUrl,
         saving,
         handleSaveSettings
     } = useRotationFormContext();
 
-    const { data: activeRuleData, refetch: refetchActiveRule } = useGetActiveRuleApiRotationRulesActiveGet();
+    const { hostRequestConfig, availableVaults: hookVaults, hostBaseUrl: hookHostBaseUrl } = useRotationHost();
+    const availableVaults = contextVaults ?? hookVaults;
+    const hostBaseUrl = contextHostBaseUrl ?? hookHostBaseUrl;
+    const hasMultipleVaults = availableVaults.length > 1;
+
+    const { data: activeRuleData, refetch: refetchActiveRule } = useGetActiveRuleApiRotationRulesActiveGet(undefined, {
+        request: hostRequestConfig
+    });
     const activeRule = activeRuleData ?? null;
 
     useEffect(() => {
@@ -90,9 +130,39 @@ export function GlobalConfigForm() {
         };
     }, [refetchActiveRule]);
 
-    const playlistData = useMemo(() => {
-        return playlists?.map(p => ({ value: String(p.id), label: p.name })) || [];
-    }, [playlists]);
+    const playlistSelectData = useMemo(() => {
+        const list = playlists ?? [];
+        if (!hasMultipleVaults) {
+            return list.map((p) => ({
+                value: encodePlaylistSelectValue(p.id, p.vaultId),
+                label: p.isSmart ? `${p.name} (Smart)` : p.isCrossVault ? `${p.name} (Cross-Vault)` : p.name
+            }));
+        }
+
+        const grouped = new Map<string, Array<{ value: string; label: string }>>();
+        for (const p of list) {
+            const groupName = p.vaultLabel || 'Main Vault';
+            const suffix = p.isSmart ? ' (Smart)' : p.isCrossVault ? ' (Cross-Vault)' : '';
+            const item = {
+                value: encodePlaylistSelectValue(p.id, p.vaultId),
+                label: `${p.name}${suffix}`
+            };
+            const existing = grouped.get(groupName);
+            if (existing) {
+                existing.push(item);
+            } else {
+                grouped.set(groupName, [item]);
+            }
+        }
+        return Array.from(grouped.entries()).map(([group, items]) => ({ group, items }));
+    }, [playlists, hasMultipleVaults]);
+
+    const vaultMultiSelectData = useMemo(() => {
+        return availableVaults.map((v) => ({
+            value: v.vaultKey,
+            label: v.isOnline ? v.label : `${v.label} (Offline — skipped until online)`
+        }));
+    }, [availableVaults]);
 
     const activeTabConfig = useMemo((): ConfigState => {
         if (activeConfigTab === 'global') return globalConfig;
@@ -112,6 +182,42 @@ export function GlobalConfigForm() {
             }));
         }
     };
+
+    const parsedVaultPool = useMemo(
+        () => parseVaultIdsSetting(activeTabConfig.vaultIds),
+        [activeTabConfig.vaultIds]
+    );
+
+    const handleVaultPoolModeChange = (nextMode: VaultPoolMode) => {
+        if (nextMode === 'all') {
+            updateActiveTabConfig({ vaultIds: 'all' });
+        } else if (nextMode === 'main') {
+            updateActiveTabConfig({ vaultIds: 'main' });
+        } else {
+            const defaultKeys = availableVaults.map((v) => v.vaultKey);
+            updateActiveTabConfig({
+                vaultIds: serializeVaultIdsSetting('custom', defaultKeys.length > 0 ? defaultKeys : ['main'])
+            });
+        }
+    };
+
+    const handleCustomVaultKeysChange = (keys: string[]) => {
+        updateActiveTabConfig({
+            vaultIds: JSON.stringify(keys.length > 0 ? keys : ['main'])
+        });
+    };
+
+    const selectedPlaylistEncoded = useMemo(
+        () => encodePlaylistSelectValue(activeTabConfig.playlistId, activeTabConfig.playlistVaultId),
+        [activeTabConfig.playlistId, activeTabConfig.playlistVaultId]
+    );
+
+    const displayFusionProxyUrl = useMemo(() => {
+        const monitorParam = activeConfigTab !== 'global' && activeConfigTab !== 'rules'
+            ? `&target_monitor=${encodeURIComponent(activeConfigTab)}`
+            : '';
+        return `${hostBaseUrl}/api/rotation/random/file/16x9/image.jpg?log_rotation=true${monitorParam}`;
+    }, [hostBaseUrl, activeConfigTab]);
 
     const isFormEnabled = activeConfigTab === 'global' || !!activeTabConfig.overrideEnabled;
 
@@ -151,7 +257,7 @@ export function GlobalConfigForm() {
                                 mb="md"
                             >
                                 <Text size="sm">
-                                    Global rotation source and style are currently overridden by <strong>{activeRule.name}</strong> ({formatRuleTargetSummary(activeRule, playlists)}). Underlying global defaults remain saved below and will resume when this schedule ends.
+                                    Global rotation source and style are currently overridden by <strong>{activeRule.name}</strong> ({formatRuleTargetSummary(activeRule, playlists, availableVaults)}). Underlying global defaults remain saved below and will resume when this schedule ends.
                                 </Text>
                             </Alert>
                         ) : (
@@ -195,7 +301,7 @@ export function GlobalConfigForm() {
                                     title={`Inheriting Scheduled Rule: ${activeRule.name}`}
                                 >
                                     <Text size="sm">
-                                        Monitor {getMonitorDisplayName(monitors, activeConfigTab)} is currently inheriting <strong>{activeRule.name}</strong> ({formatRuleTargetSummary(activeRule, playlists)}). Enable override above to customize this monitor independently.
+                                        Monitor {getMonitorDisplayName(monitors, activeConfigTab)} is currently inheriting <strong>{activeRule.name}</strong> ({formatRuleTargetSummary(activeRule, playlists, availableVaults)}). Enable override above to customize this monitor independently.
                                     </Text>
                                 </Alert>
                             ) : (
@@ -267,14 +373,52 @@ export function GlobalConfigForm() {
                                     onChange={(val) => { if (val) updateActiveTabConfig({ source: val as 'entire_library' | 'playlist' }); }}
                                 />
 
+                                {activeTabConfig.source === 'entire_library' && hasMultipleVaults && (
+                                    <>
+                                        <Select
+                                            label="Vault Pool"
+                                            description="Weight selection proportionally by eligible wallpaper count across connected online vaults."
+                                            data={[
+                                                { value: 'main', label: `${availableVaults.find(v => v.isMain)?.label || 'Main Vault'} Only` },
+                                                { value: 'all', label: 'All Connected Online Vaults' },
+                                                { value: 'custom', label: 'Selected Vaults...' }
+                                            ]}
+                                            value={parsedVaultPool.mode}
+                                            onChange={(val) => {
+                                                if (val) handleVaultPoolModeChange(val as VaultPoolMode);
+                                            }}
+                                        />
+                                        {parsedVaultPool.mode === 'custom' && (
+                                            <MultiSelect
+                                                label="Included Vaults"
+                                                description="Offline vaults are automatically skipped until they reconnect."
+                                                placeholder="Select vaults to include in rotation"
+                                                data={vaultMultiSelectData}
+                                                value={parsedVaultPool.selectedVaultKeys}
+                                                onChange={handleCustomVaultKeysChange}
+                                                searchable
+                                            />
+                                        )}
+                                    </>
+                                )}
+
                                 {activeTabConfig.source === 'playlist' && (
                                     <Select 
                                         label="Playlist Source"
-                                        description="Target playlist to rotate wallpapers from."
+                                        description={hasMultipleVaults
+                                            ? "Target playlist (including Smart Playlists) from any connected online vault."
+                                            : "Target playlist to rotate wallpapers from."}
                                         placeholder="Select playlist"
-                                        data={playlistData}
-                                        value={activeTabConfig.playlistId}
-                                        onChange={(val) => updateActiveTabConfig({ playlistId: val || '' })}
+                                        searchable
+                                        data={playlistSelectData}
+                                        value={selectedPlaylistEncoded || null}
+                                        onChange={(val) => {
+                                            const decoded = decodePlaylistSelectValue(val);
+                                            updateActiveTabConfig({
+                                                playlistId: decoded.playlistId,
+                                                playlistVaultId: decoded.playlistVaultId
+                                            });
+                                        }}
                                     />
                                 )}
 
@@ -319,6 +463,23 @@ export function GlobalConfigForm() {
                                         <Text size="sm">
                                             DisplayFusion is currently driving the interval schedule. To change rotation intervals, please adjust your DisplayFusion monitor settings.
                                         </Text>
+                                        <Group gap={6} mt="xs" wrap="nowrap">
+                                            <Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>
+                                                Multi-Vault Proxy URL:
+                                            </Text>
+                                            <Code style={{ fontSize: '11px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                                                {displayFusionProxyUrl}
+                                            </Code>
+                                            <CopyButton value={displayFusionProxyUrl} timeout={2000}>
+                                                {({ copied, copy }) => (
+                                                    <Tooltip label={copied ? 'Copied' : 'Copy DisplayFusion URL'} withArrow>
+                                                        <ActionIcon size="sm" variant="subtle" color={copied ? 'teal' : 'blue'} onClick={copy}>
+                                                            {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
+                                                        </ActionIcon>
+                                                    </Tooltip>
+                                                )}
+                                            </CopyButton>
+                                        </Group>
                                         {activeConfigTab !== 'global' && (
                                             <Text size="xs" mt={4} c="dimmed">
                                                 Note: DisplayFusion CLI advances all monitors it manages simultaneously on skip.

@@ -9,7 +9,7 @@ import {
     IconGripVertical, IconPencil, IconTrash, IconArrowUp, IconArrowDown
 } from '@tabler/icons-react';
 import type { RotationRule } from '../api/model/rotationRule';
-import { formatDays } from '../types/rotation';
+import { formatDays, parseVaultIdsSetting } from '../types/rotation';
 
 interface RuleCardItemProps {
     rule: RotationRule;
@@ -48,6 +48,13 @@ export function RuleCardItem({
     onDelete,
     onMove
 }: RuleCardItemProps) {
+    const libraryLabel = (() => {
+        const parsed = parseVaultIdsSetting(rule.vault_ids);
+        if (parsed.mode === 'all') return 'Entire Library (All Online Vaults)';
+        if (parsed.mode === 'custom') return `Entire Library (${parsed.selectedVaultKeys.length} Vaults)`;
+        return 'Entire Library';
+    })();
+
     return (
         <Card
             key={rule.id}
@@ -95,7 +102,7 @@ export function RuleCardItem({
                         </Group>
                         <Group gap="xs" wrap="nowrap">
                             <Badge color="blue" variant="light" size="xs">
-                                Source: {rule.source === 'playlist' ? `Playlist: ${playlistName}` : 'Entire Library'}
+                                Source: {rule.source === 'playlist' ? `Playlist: ${playlistName}` : libraryLabel}
                             </Badge>
                             <Badge color="violet" variant="light" size="xs">
                                 Style: {rule.style || 'fill'}

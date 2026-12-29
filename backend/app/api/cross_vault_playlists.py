@@ -9,12 +9,14 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
+from app.core.image_transcode import OutputFormat, prepare_wallpaper_bytes_response
 from app.core.vault_health import (
     get_online_vault_ids,
     get_vault_api_key,
     get_vault_health,
     get_vault_url,
 )
+from app.services.multi_vault_rotation_service import fetch_remote_image_context
 from app.crud import cross_vault_playlist as crud_cross_vault
 from app.crud import playlist as crud_playlist
 from app.db.session import get_db
@@ -38,6 +40,9 @@ async def _proxy_remote_image_file(
     aspect_ratio: Optional[str] = None,
     target_monitor: Optional[str] = "all",
     log_rot: bool = False,
+    target_width: Optional[int] = None,
+    target_height: Optional[int] = None,
+    output_format: Optional[OutputFormat] = None,
 ) -> Response:
     """Fetch and proxy image bytes from a remote vault instance."""
     vault_url = get_vault_url(vault_id)
@@ -52,6 +57,9 @@ async def _proxy_remote_image_file(
     if api_key:
         headers["X-API-Key"] = api_key
 
+    vh = get_vault_health(vault_id)
+    vault_label = vh.vault_name if vh else None
+
     file_url = f"{vault_url}/api/images/file/{image_id}"
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
@@ -62,23 +70,39 @@ async def _proxy_remote_image_file(
                     detail=f"Remote vault returned status {resp.status_code}",
                 )
 
+            raw_bytes = resp.content
+            content_type = resp.headers.get("content-type", "image/jpeg")
+            remote_meta = None
+
             if log_rot:
                 from app.core.rotation import log_rotation
 
+                remote_meta = await fetch_remote_image_context(
+                    client=client,
+                    vault_id=vault_id,
+                    vault_url=vault_url,
+                    vault_label=vault_label,
+                    headers=headers,
+                    image_id=image_id,
+                )
                 await log_rotation(
                     db,
                     image_id=None,
-                    aspect_ratio=aspect_ratio,
+                    aspect_ratio=aspect_ratio or (remote_meta.get("aspect_ratio_label") if remote_meta else None),
                     target_monitor=target_monitor,
                     vault_id=vault_id,
                     vault_image_id=image_id,
+                    remote_image_meta=remote_meta,
                 )
 
-            content_type = resp.headers.get("content-type", "image/jpeg")
-            return Response(
-                content=resp.content,
-                media_type=content_type,
-                headers={"Content-Disposition": "inline"},
+            filename = remote_meta.get("filename") if remote_meta else None
+            return await prepare_wallpaper_bytes_response(
+                raw_bytes,
+                content_type=content_type,
+                filename=filename,
+                target_width=target_width,
+                target_height=target_height,
+                output_format=output_format,
             )
     except httpx.RequestError as exc:
         logger.error(
@@ -227,6 +251,9 @@ async def read_cross_vault_random_image_file(
     playlist_id: int,
     target_monitor: Optional[str] = Query("all"),
     log_rotation: bool = Query(False),
+    target_width: Optional[int] = Query(None, gt=0),
+    target_height: Optional[int] = Query(None, gt=0),
+    output_format: Optional[OutputFormat] = Query(None, alias="format"),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
     """Fetch and proxy a random image file from a cross-vault playlist."""
@@ -256,6 +283,9 @@ async def read_cross_vault_random_image_file(
         db=db,
         target_monitor=target_monitor,
         log_rot=log_rotation,
+        target_width=target_width,
+        target_height=target_height,
+        output_format=output_format,
     )
 
 

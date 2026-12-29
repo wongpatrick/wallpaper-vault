@@ -1,11 +1,11 @@
 /**
  * @file
  * Module: Desktop Rotation Manager Page
- * Description: Control center for desktop wallpaper rotation settings, active wallpaper monitoring, quick actions (favorite/blacklist), history, and native/DisplayFusion options with multi-monitor override support.
+ * Description: Control center for desktop wallpaper rotation settings, active wallpaper monitoring, quick actions (favorite/blacklist), history, and native/DisplayFusion options with multi-monitor and multi-vault support.
  */
 import { useState } from 'react';
-import { Container, SimpleGrid, Group, Stack, Title, Button, ActionIcon, Tooltip } from '@mantine/core';
-import { IconRefresh } from '@tabler/icons-react';
+import { Container, SimpleGrid, Group, Stack, Title, Button, ActionIcon, Tooltip, Alert, Text } from '@mantine/core';
+import { IconRefresh, IconInfoCircle } from '@tabler/icons-react';
 import { useMonitors } from './hooks/useMonitors';
 import { useActiveWallpaper } from './hooks/useActiveWallpaper';
 import { useRotationConfig } from './hooks/useRotationConfig';
@@ -32,6 +32,19 @@ export default function RotationManagement() {
                     paused={configHook.globalConfig.paused}
                     onTogglePause={configHook.handleTogglePause}
                 />
+
+                {configHook.isNonHostActive && (
+                    <Alert
+                        icon={<IconInfoCircle size="1rem" />}
+                        color="blue"
+                        variant="light"
+                        title="Unified Desktop Rotation Controller"
+                    >
+                        <Text size="sm">
+                            You are currently browsing <strong>{configHook.activeContextLabel}</strong>, while this page manages system-wide desktop rotation across all your connected vaults.
+                        </Text>
+                    </Alert>
+                )}
 
                 <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">
                     {/* LEFT COLUMN: Active wallpaper display & History */}
@@ -89,8 +102,8 @@ export default function RotationManagement() {
                             onSkip={activeWpHook.handleSkip}
                             historyLoading={activeWpHook.historyLoading}
                             historyList={activeWpHook.historyList}
-                            selectedImageId={activeWpHook.selectedImageId}
-                            onSelectImageId={activeWpHook.setSelectedImageId}
+                            selectedImageKey={activeWpHook.selectedImageKey}
+                            onSelectImageKey={activeWpHook.setSelectedImageKey}
                         />
                     </Stack>
 

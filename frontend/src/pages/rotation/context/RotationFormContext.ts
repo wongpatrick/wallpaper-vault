@@ -6,6 +6,8 @@
 import { createContext, useContext } from 'react';
 import type { MonitorInfo } from '../hooks/useMonitors';
 import type { ConfigState } from '../hooks/useRotationConfig';
+import type { RotationVaultOption } from '../hooks/useRotationHost';
+import type { PlaylistOption } from '../../../types/rotation';
 
 export interface RotationFormContextValue {
     monitors: MonitorInfo[];
@@ -28,7 +30,9 @@ export interface RotationFormContextValue {
     setGlobalConfig: React.Dispatch<React.SetStateAction<ConfigState>>;
     monitorConfigs: Record<string, ConfigState>;
     setMonitorConfigs: React.Dispatch<React.SetStateAction<Record<string, ConfigState>>>;
-    playlists: Array<{ id: number; name: string }> | undefined;
+    playlists: PlaylistOption[] | undefined;
+    availableVaults?: RotationVaultOption[];
+    hostBaseUrl?: string;
     saving: boolean;
     handleSaveSettings: () => void;
 }

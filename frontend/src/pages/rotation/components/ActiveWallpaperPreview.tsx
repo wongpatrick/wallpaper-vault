@@ -1,12 +1,15 @@
 /**
  * @file Active wallpaper preview card and history strip component.
  */
-/* eslint-disable no-magic-numbers */
+import { useContext } from 'react';
 import { Paper, Center, Loader, Card, Image, Badge, Stack, Group, Box, Tooltip, Text, Button, ActionIcon } from '@mantine/core';
 import { IconStar, IconStarFilled, IconBan, IconPhoto, IconPlayerSkipForward, IconAlertCircle } from '@tabler/icons-react';
 import { Link, useLocation } from 'react-router-dom';
-import { getImageUrl } from '../../../utils/imageUrl';
 import type { ImageDetail } from '../../../api/model';
+import { VaultBadge } from '../../../components/playlists/VaultBadge';
+import { VaultStateContext } from '../../../context/VaultContext';
+import { getWallpaperSelectionKey } from '../hooks/useActiveWallpaper';
+import { useRotationHost } from '../hooks/useRotationHost';
 
 interface ActiveWallpaperPreviewProps {
     currentLoading: boolean;
@@ -19,8 +22,8 @@ interface ActiveWallpaperPreviewProps {
     onSkip: () => void;
     historyLoading: boolean;
     historyList: ImageDetail[] | undefined;
-    selectedImageId: number | null;
-    onSelectImageId: (id: number | null) => void;
+    selectedImageKey: string | null;
+    onSelectImageKey: (key: string | null) => void;
 }
 
 export function ActiveWallpaperPreview({
@@ -34,10 +37,12 @@ export function ActiveWallpaperPreview({
     onSkip,
     historyLoading,
     historyList,
-    selectedImageId,
-    onSelectImageId,
+    selectedImageKey,
+    onSelectImageKey,
 }: ActiveWallpaperPreviewProps) {
     const location = useLocation();
+    const { getHostImageUrl, getHostThumbUrl, mainVault } = useRotationHost();
+    const vaultState = useContext(VaultStateContext);
     const activeBorderColor = focusedImage?.dominant_color || '#3b82f6';
 
     if (currentLoading) {
@@ -63,6 +68,22 @@ export function ActiveWallpaperPreview({
         );
     }
 
+    const focusedKey = getWallpaperSelectionKey(focusedImage);
+    const activeKey = activeWallpaper ? getWallpaperSelectionKey(activeWallpaper) : null;
+    const isRemoteVaultImage = Boolean(
+        focusedImage.vault_id &&
+        focusedImage.vault_id !== 'main' &&
+        focusedImage.vault_id !== 'local-vault' &&
+        focusedImage.vault_id !== mainVault?.vaultId
+    );
+    const canNavigateToSetDirectly =
+        focusedImage.set_id > 0 &&
+        (!vaultState ||
+            (!vaultState.isAggregated &&
+                (isRemoteVaultImage
+                    ? vaultState.activeVault.vaultId === focusedImage.vault_id
+                    : Boolean(vaultState.activeVault.kind === 'main' || vaultState.activeVault.isLocal))));
+
     return (
         <Stack gap="md">
             <Card 
@@ -77,13 +98,13 @@ export function ActiveWallpaperPreview({
             >
                 <Card.Section pos="relative">
                     <Image 
-                        src={getImageUrl(focusedImage.id, focusedImage.phash || focusedImage.file_size || undefined)}
+                        src={getHostImageUrl(focusedImage)}
                         fallbackSrc="https://placehold.co/600x350?text=No+Wallpaper+Active"
                         alt="Current wallpaper"
                         height={320}
                         fit="cover"
                     />
-                    {focusedImage.id === activeWallpaper?.id && (
+                    {focusedKey === activeKey && (
                         <Badge 
                             color="blue" 
                             variant="filled" 
@@ -93,6 +114,15 @@ export function ActiveWallpaperPreview({
                         >
                             {activeMonitorPreview === 'all' ? 'Active' : `Active on Monitor ${Number(activeMonitorPreview) + 1}`}
                         </Badge>
+                    )}
+                    {isRemoteVaultImage && focusedImage.vault_id && (
+                        <Box pos="absolute" top={16} right={16}>
+                            <VaultBadge
+                                vaultId={focusedImage.vault_id}
+                                label={focusedImage.vault_label ?? undefined}
+                                size="sm"
+                            />
+                        </Box>
                     )}
                 </Card.Section>
 
@@ -104,13 +134,25 @@ export function ActiveWallpaperPreview({
                                     {focusedImage.filename}
                                 </Text>
                             </Tooltip>
-                            <Text size="xs" c="dimmed">
-                                ID: {focusedImage.id} • {focusedImage.width}x{focusedImage.height}
-                            </Text>
+                            <Group gap={6}>
+                                <Text size="xs" c="dimmed">
+                                    ID: {focusedImage.id}
+                                    {focusedImage.width && focusedImage.height ? ` • ${focusedImage.width}x${focusedImage.height}` : ''}
+                                </Text>
+                                {isRemoteVaultImage && focusedImage.vault_id && (
+                                    <VaultBadge
+                                        vaultId={focusedImage.vault_id}
+                                        label={focusedImage.vault_label ?? undefined}
+                                        size="xs"
+                                    />
+                                )}
+                            </Group>
                         </Box>
-                        <Badge color="teal" variant="light">
-                            {focusedImage.aspect_ratio_label}
-                        </Badge>
+                        {focusedImage.aspect_ratio_label && (
+                            <Badge color="teal" variant="light">
+                                {focusedImage.aspect_ratio_label}
+                            </Badge>
+                        )}
                     </Group>
 
                     <Group justify="space-between">
@@ -134,15 +176,27 @@ export function ActiveWallpaperPreview({
                         </Group>
 
                         <Group gap="xs">
-                            <Button
-                                component={Link}
-                                to={`/sets/${focusedImage.set_id}`}
-                                state={{ from: location.pathname, fromLabel: 'Rotation' }}
-                                variant="light"
-                                leftSection={<IconPhoto size="1rem" />}
-                            >
-                                View Set
-                            </Button>
+                            {canNavigateToSetDirectly ? (
+                                <Button
+                                    component={Link}
+                                    to={`/sets/${focusedImage.set_id}`}
+                                    state={{ from: location.pathname, fromLabel: 'Rotation' }}
+                                    variant="light"
+                                    leftSection={<IconPhoto size="1rem" />}
+                                >
+                                    View Set
+                                </Button>
+                            ) : focusedImage.set_id > 0 ? (
+                                <Tooltip label="Switch the header vault selector to this wallpaper's vault to open its set">
+                                    <Button
+                                        variant="light"
+                                        disabled
+                                        leftSection={<IconPhoto size="1rem" />}
+                                    >
+                                        View Set
+                                    </Button>
+                                </Tooltip>
+                            ) : null}
                             <Tooltip label="Skip / Load next wallpaper">
                                 <ActionIcon 
                                     size="lg" 
@@ -168,40 +222,45 @@ export function ActiveWallpaperPreview({
                     <Text size="xs" c="dimmed">No recent wallpapers recorded.</Text>
                 ) : (
                     <Group gap="xs" wrap="nowrap" style={{ overflowX: 'auto', paddingBottom: 5 }}>
-                        {historyList.map((img) => (
-                            <Tooltip key={img.id} label={img.filename}>
-                                <Paper
-                                    withBorder
-                                    radius="sm"
-                                    p={2}
-                                    style={{
-                                        cursor: 'pointer',
-                                        border: focusedImage?.id === img.id ? '2px solid #3b82f6' : '1px solid var(--mantine-color-default-border)',
-                                        transition: 'transform 0.2s ease',
-                                        flexShrink: 0
-                                    }}
-                                    onClick={() => onSelectImageId(img.id)}
-                                    onMouseEnter={(e) => { e.currentTarget.style.transform = 'scale(1.05)'; }}
-                                    onMouseLeave={(e) => { e.currentTarget.style.transform = 'scale(1)'; }}
-                                >
-                                    <Image 
-                                        src={getImageUrl(img.id, img.phash || img.file_size || undefined)}
-                                        w={80}
-                                        h={50}
+                        {historyList.map((img) => {
+                            const itemKey = getWallpaperSelectionKey(img);
+                            const tooltipLabel = img.vault_label ? `${img.filename} (${img.vault_label})` : img.filename;
+                            return (
+                                <Tooltip key={itemKey} label={tooltipLabel}>
+                                    <Paper
+                                        withBorder
                                         radius="sm"
-                                        fit="cover"
-                                        fallbackSrc="https://placehold.co/80x50?text=Hist"
-                                    />
-                                </Paper>
-                            </Tooltip>
-                        ))}
+                                        p={2}
+                                        pos="relative"
+                                        style={{
+                                            cursor: 'pointer',
+                                            border: focusedKey === itemKey ? '2px solid #3b82f6' : '1px solid var(--mantine-color-default-border)',
+                                            transition: 'transform 0.2s ease',
+                                            flexShrink: 0
+                                        }}
+                                        onClick={() => onSelectImageKey(itemKey)}
+                                        onMouseEnter={(e) => { e.currentTarget.style.transform = 'scale(1.05)'; }}
+                                        onMouseLeave={(e) => { e.currentTarget.style.transform = 'scale(1)'; }}
+                                    >
+                                        <Image 
+                                            src={getHostThumbUrl(img, 'sm')}
+                                            w={80}
+                                            h={50}
+                                            radius="sm"
+                                            fit="cover"
+                                            fallbackSrc="https://placehold.co/80x50?text=Hist"
+                                        />
+                                    </Paper>
+                                </Tooltip>
+                            );
+                        })}
                     </Group>
                 )}
-                {selectedImageId !== null && (
+                {selectedImageKey !== null && (
                     <Button 
                         variant="subtle" 
                         size="xs" 
-                        onClick={() => onSelectImageId(null)}
+                        onClick={() => onSelectImageKey(null)}
                         style={{ alignSelf: 'flex-start' }}
                     >
                         Back to Active Wallpaper

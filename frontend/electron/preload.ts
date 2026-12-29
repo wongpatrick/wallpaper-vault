@@ -63,7 +63,7 @@ contextBridge.exposeInMainWorld('electron', {
     openLogsDirectory: () => ipcRenderer.invoke('open-logs-directory'),
     getMonitors: (forceRefresh?: boolean) => ipcRenderer.invoke('get-monitors', forceRefresh),
     getSystemWallpapers: () => ipcRenderer.invoke('get-system-wallpapers'),
-    setWallpaper: (imageId: number, monitorIndex: number, style: string) => ipcRenderer.invoke('set-wallpaper', { imageId, monitorIndex, style }),
+    setWallpaper: (imageId: number, monitorIndex: number, style: string, vaultId?: string) => ipcRenderer.invoke('set-wallpaper', { imageId, monitorIndex, style, vaultId }),
     getVaultRegistry: () => ipcRenderer.invoke('get-vault-registry'),
     getActiveVault: () => ipcRenderer.invoke('get-active-vault'),
     setActiveVault: (vaultId: string) => ipcRenderer.invoke('set-active-vault', vaultId),

@@ -24,12 +24,14 @@ class RotationHistoryDetail(RotationHistory):
 
 class SetWallpaperRequest(BaseModel):
     image_id: int = Field(..., description="ID of the image to set as active wallpaper.")
+    vault_id: Optional[str] = Field(None, description="Optional UUID of the owning vault when applying a cross-vault wallpaper.")
     target_monitor: Optional[str] = Field("all", description="Target monitor index ('all', '0', '1', etc.).")
     style: Optional[Literal["fill", "fit", "stretch", "center", "span", "tile"]] = Field("fill", description="Wallpaper fit style: 'fill', 'fit', 'stretch', 'center', 'span', 'tile'.")
 
 class SetWallpaperResponse(BaseModel):
     status: str = Field("success", description="Status string.")
     image_id: int = Field(..., description="ID of the applied image.")
+    vault_id: Optional[str] = Field(None, description="UUID of the owning vault if cross-vault.")
     target_monitor: str = Field("all", description="Target monitor index.")
     style: str = Field("fill", description="Fit style applied.")
 
