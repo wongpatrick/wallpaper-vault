@@ -3,11 +3,12 @@
  * Module: Playlist Rotation URL Modal
  * Description: Modal displaying DisplayFusion-compatible rotation URLs with aspect ratio and tag filters.
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useContext } from 'react';
 import { Modal, Stack, Text, Group, Select, TextInput, Paper, CopyButton, Tooltip, ActionIcon, Badge, Divider } from '@mantine/core';
 import { IconCopy, IconCheck, IconExternalLink, IconSettings } from '@tabler/icons-react';
 
 import { API_BASE_URL } from '../../config';
+import { VaultStateContext } from '../../context/VaultContext';
 
 interface PlaylistRotationUrlModalProps {
     opened: boolean;
@@ -30,6 +31,17 @@ export function PlaylistRotationUrlModal({ opened, onClose, playlistId, playlist
     const [tags, setTags] = useState('');
     const [targetMonitor, setTargetMonitor] = useState<string>('all');
     const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
+    const vaultState = useContext(VaultStateContext);
+
+    const mainVault = vaultState?.vaults.find(v => v.kind === 'main' || v.isLocal);
+    const activeVault = vaultState?.activeVault;
+    const isRemotePlaylistVault = Boolean(
+        activeVault &&
+        mainVault &&
+        activeVault.id !== mainVault.id &&
+        activeVault.vaultId
+    );
+    const hostBaseUrl = (mainVault?.url || API_BASE_URL).replace(/\/+$/, '');
 
     useEffect(() => {
         if (opened && window.electron?.getMonitors) {
@@ -56,21 +68,32 @@ export function PlaylistRotationUrlModal({ opened, onClose, playlistId, playlist
         .filter(t => t.length > 0)
         .join('/');
 
-    // Generate Path-based URL
-    let pathUrl = `${API_BASE_URL}/api/playlists/${playlistId}/random/file`;
+    // Generate Path-based URL (routed through Main Vault proxy when viewing a secondary vault's playlist)
+    let pathUrl = isRemotePlaylistVault
+        ? `${hostBaseUrl}/api/rotation/random/file`
+        : `${hostBaseUrl}/api/playlists/${playlistId}/random/file`;
     if (ratio) {
         if (cleanTagsPath) {
-            pathUrl = `${API_BASE_URL}/api/playlists/${playlistId}/random/file/${ratio}/tags/${cleanTagsPath}/image.jpg`;
+            pathUrl = isRemotePlaylistVault
+                ? `${hostBaseUrl}/api/rotation/random/file/${ratio}/tags/${cleanTagsPath}/image.jpg`
+                : `${hostBaseUrl}/api/playlists/${playlistId}/random/file/${ratio}/tags/${cleanTagsPath}/image.jpg`;
         } else {
-            pathUrl = `${API_BASE_URL}/api/playlists/${playlistId}/random/file/${ratio}/image.jpg`;
+            pathUrl = isRemotePlaylistVault
+                ? `${hostBaseUrl}/api/rotation/random/file/${ratio}/image.jpg`
+                : `${hostBaseUrl}/api/playlists/${playlistId}/random/file/${ratio}/image.jpg`;
         }
-    } else if (cleanTagsPath) {
+    } else if (cleanTagsPath && !isRemotePlaylistVault) {
         // Fallback to query param if no ratio but tags are specified
-        pathUrl = `${API_BASE_URL}/api/playlists/${playlistId}/random/file?tags=${cleanTagsPath}`;
+        pathUrl = `${hostBaseUrl}/api/playlists/${playlistId}/random/file?tags=${cleanTagsPath}`;
     }
 
     // Generate Query-based URL
     const queryParams: string[] = [];
+    if (isRemotePlaylistVault && activeVault?.vaultId) {
+        queryParams.push('source=playlist');
+        queryParams.push(`playlist_id=${playlistId}`);
+        queryParams.push(`playlist_vault_id=${encodeURIComponent(activeVault.vaultId)}`);
+    }
     if (ratio) {
         queryParams.push(`aspect_ratio_label=${ratio}`);
     }
@@ -80,7 +103,10 @@ export function PlaylistRotationUrlModal({ opened, onClose, playlistId, playlist
             queryParams.push(`tags=${cleanTags}`);
         }
     }
-    const queryUrl = `${API_BASE_URL}/api/playlists/${playlistId}/random/file${queryParams.length > 0 ? `?${queryParams.join('&')}` : ''}`;
+    const queryBase = isRemotePlaylistVault
+        ? `${hostBaseUrl}/api/rotation/random/file`
+        : `${hostBaseUrl}/api/playlists/${playlistId}/random/file`;
+    const queryUrl = `${queryBase}${queryParams.length > 0 ? `?${queryParams.join('&')}` : ''}`;
 
     const appendQueryParam = (url: string, param: string, value: string) => {
         if (!value) return url;
@@ -88,7 +114,16 @@ export function PlaylistRotationUrlModal({ opened, onClose, playlistId, playlist
         return `${url}${separator}${param}=${encodeURIComponent(value)}`;
     };
 
-    let finalPathUrl = appendQueryParam(pathUrl, 'log_rotation', 'true');
+    let finalPathUrl = pathUrl;
+    if (isRemotePlaylistVault && activeVault?.vaultId) {
+        finalPathUrl = appendQueryParam(finalPathUrl, 'source', 'playlist');
+        finalPathUrl = appendQueryParam(finalPathUrl, 'playlist_id', String(playlistId));
+        finalPathUrl = appendQueryParam(finalPathUrl, 'playlist_vault_id', activeVault.vaultId);
+        if (!ratio && cleanTagsPath) {
+            finalPathUrl = appendQueryParam(finalPathUrl, 'tags', cleanTagsPath);
+        }
+    }
+    finalPathUrl = appendQueryParam(finalPathUrl, 'log_rotation', 'true');
     if (targetMonitor !== 'all') {
         finalPathUrl = appendQueryParam(finalPathUrl, 'target_monitor', targetMonitor);
     }

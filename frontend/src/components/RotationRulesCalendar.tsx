@@ -143,8 +143,14 @@ export function RotationRulesCalendar({ rules, playlists, onAddRuleForDate }: Ro
 
                             <Stack gap={2} style={{ flexGrow: 1, overflowY: 'auto' }}>
                                 {matchedRules.map(({ rule, timeWindow }) => {
+                                    const ruleVault = rule.playlist_vault_id || null;
+                                    const matchedPl = playlists.find(
+                                        p => p.id === rule.playlist_id && ((p.vaultId || null) === ruleVault || (!ruleVault && !p.vaultId))
+                                    );
                                     const playlistName = rule.source === 'playlist'
-                                        ? playlists.find(p => p.id === rule.playlist_id)?.name || 'Playlist'
+                                        ? (matchedPl
+                                            ? (ruleVault && matchedPl.vaultLabel ? `${matchedPl.name} (${matchedPl.vaultLabel})` : matchedPl.name)
+                                            : 'Playlist')
                                         : 'Library';
                                     const label = `Rule: ${rule.name}\nSource: ${playlistName}\nTime: ${timeWindow}\nFit: ${rule.style || 'fill'}`;
 
@@ -192,8 +198,14 @@ export function RotationRulesCalendar({ rules, playlists, onAddRuleForDate }: Ro
                             ) : (
                                 <Stack gap="xs">
                                     {matchedRules.map(({ rule, timeWindow }) => {
+                                        const ruleVault = rule.playlist_vault_id || null;
+                                        const matchedPl = playlists.find(
+                                            p => p.id === rule.playlist_id && ((p.vaultId || null) === ruleVault || (!ruleVault && !p.vaultId))
+                                        );
                                         const playlistName = rule.source === 'playlist'
-                                            ? playlists.find(p => p.id === rule.playlist_id)?.name || 'Playlist'
+                                            ? (matchedPl
+                                                ? (ruleVault && matchedPl.vaultLabel ? `${matchedPl.name} (${matchedPl.vaultLabel})` : matchedPl.name)
+                                                : 'Playlist')
                                             : 'Library';
                                         return (
                                             <Paper key={rule.id} withBorder p="sm" radius="md">

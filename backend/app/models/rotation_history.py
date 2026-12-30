@@ -14,6 +14,7 @@ class RotationHistory(Base):
     aspect_ratio = Column(String, nullable=True)
     vault_id = Column(String, nullable=True, index=True)
     vault_image_id = Column(Integer, nullable=True)
+    metadata_json = Column(String, nullable=True)
 
     # Relationships
     image = relationship("Image")

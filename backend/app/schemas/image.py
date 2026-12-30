@@ -49,12 +49,18 @@ class Image(ImageBase):
     id: int = Field(..., description="Unique database identifier for the image.")
     set_id: int = Field(..., description="ID of the set this image belongs to.")
     created_at: str = Field(..., description="Timestamp when the image was added to the database.")
+    vault_id: Optional[str] = Field(None, description="Optional UUID of the owning vault when served across vaults.")
+    vault_label: Optional[str] = Field(None, description="Optional display name of the owning vault.")
 
     @computed_field
     def date_added(self) -> str:
         return self.created_at
 
     model_config = ConfigDict(from_attributes=True)
+
+class RandomEligibleCountResponse(BaseModel):
+    eligible_count: int = Field(..., description="Total non-blacklisted images matching the rotation filters.")
+    favorite_count: int = Field(..., description="Total favorite non-blacklisted images matching the rotation filters.")
 
 class ImageDetail(Image):
     tags: list[str] = Field(default_factory=list, description="List of descriptive tag names for the image.")

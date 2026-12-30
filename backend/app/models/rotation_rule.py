@@ -31,7 +31,9 @@ class RotationRule(Base):
     
     # Overrides
     source: Mapped[str] = mapped_column(nullable=False) # "entire_library" or "playlist"
+    vault_ids: Mapped[Optional[str]] = mapped_column(nullable=True)
     playlist_id: Mapped[Optional[int]] = mapped_column(ForeignKey("playlists.id", ondelete="SET NULL"), nullable=True, index=True)
+    playlist_vault_id: Mapped[Optional[str]] = mapped_column(nullable=True)
     style: Mapped[Optional[str]] = mapped_column(nullable=True)        # "fill", "fit", "stretch", "center", "span"
 
     # Relationships

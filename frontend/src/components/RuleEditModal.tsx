@@ -1,16 +1,28 @@
 /**
  * @file
  * Module: Rule Edit Modal
- * Description: Modal dialog to configure and save a rotation override rule.
+ * Description: Modal dialog to configure and save a rotation override rule (including multi-vault pools and cross-vault playlists).
  */
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import {
     Modal, Stack, TextInput, Switch, Divider, MultiSelect, Group, Text, Select, Button
 } from '@mantine/core';
 import { useForm } from '@mantine/form';
-import { DAYS, MONTHS } from '../types/rotation';
-import type { PlaylistOption, RuleFormData, RuleSource, WallpaperStyle } from '../types/rotation';
+import {
+    DAYS,
+    MONTHS,
+    decodePlaylistSelectValue,
+    encodePlaylistSelectValue,
+    parseVaultIdsSetting,
+    serializeVaultIdsSetting,
+    type PlaylistOption,
+    type RuleFormData,
+    type RuleSource,
+    type VaultPoolMode,
+    type WallpaperStyle
+} from '../types/rotation';
 import type { RotationRule } from '../api/model/rotationRule';
+import type { RotationVaultOption } from '../pages/rotation/hooks/useRotationHost';
 
 interface RuleEditModalProps {
     opened: boolean;
@@ -18,6 +30,7 @@ interface RuleEditModalProps {
     rule: RotationRule | null;
     initialDatePreset?: string | null;
     playlists: PlaylistOption[];
+    availableVaults?: RotationVaultOption[];
     onSave: (data: RuleFormData) => Promise<void>;
 }
 
@@ -25,7 +38,9 @@ interface FormValues {
     ruleName: string;
     ruleEnabled: boolean;
     ruleSource: RuleSource;
-    rulePlaylistId: string | null;
+    vaultPoolMode: VaultPoolMode;
+    selectedVaultKeys: string[];
+    rulePlaylistEncoded: string | null;
     ruleStyle: WallpaperStyle | null;
     selectedDays: string[];
     startMonth: string | null;
@@ -56,11 +71,17 @@ function getInitialFormValues(rule: RotationRule | null, initialDatePreset?: str
             ed = d ?? '';
         }
 
+        const parsedVaults = parseVaultIdsSetting(rule.vault_ids);
+
         return {
             ruleName: rule.name,
             ruleEnabled: rule.enabled === 1,
             ruleSource: (rule.source as RuleSource) || 'entire_library',
-            rulePlaylistId: rule.playlist_id ? String(rule.playlist_id) : null,
+            vaultPoolMode: parsedVaults.mode,
+            selectedVaultKeys: parsedVaults.selectedVaultKeys,
+            rulePlaylistEncoded: rule.playlist_id
+                ? encodePlaylistSelectValue(rule.playlist_id, rule.playlist_vault_id)
+                : null,
             ruleStyle: (rule.style as WallpaperStyle) || 'fill',
             selectedDays: rule.days_of_week ? rule.days_of_week.split(',').map(s => s.trim()).filter(Boolean) : [],
             startMonth: sm,
@@ -88,7 +109,9 @@ function getInitialFormValues(rule: RotationRule | null, initialDatePreset?: str
         ruleName: initialDatePreset ? `Rule for ${initialDatePreset}` : '',
         ruleEnabled: true,
         ruleSource: 'entire_library',
-        rulePlaylistId: null,
+        vaultPoolMode: 'main',
+        selectedVaultKeys: ['main'],
+        rulePlaylistEncoded: null,
         ruleStyle: 'fill',
         selectedDays: [],
         startMonth: sm,
@@ -106,8 +129,11 @@ export function RuleEditModal({
     rule,
     initialDatePreset,
     playlists,
+    availableVaults = [],
     onSave
 }: RuleEditModalProps) {
+    const hasMultipleVaults = availableVaults.length > 1;
+
     const form = useForm<FormValues>({
         initialValues: getInitialFormValues(null, null),
         validate: {
@@ -125,6 +151,38 @@ export function RuleEditModal({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [opened, rule?.id, initialDatePreset]);
 
+    const playlistSelectData = useMemo(() => {
+        if (!hasMultipleVaults) {
+            return playlists.map((p) => ({
+                label: p.isSmart ? `${p.name} (Smart)` : p.isCrossVault ? `${p.name} (Cross-Vault)` : p.name,
+                value: encodePlaylistSelectValue(p.id, p.vaultId)
+            }));
+        }
+        const grouped = new Map<string, Array<{ value: string; label: string }>>();
+        for (const p of playlists) {
+            const group = p.vaultLabel || 'Main Vault';
+            const suffix = p.isSmart ? ' (Smart)' : p.isCrossVault ? ' (Cross-Vault)' : '';
+            const item = {
+                value: encodePlaylistSelectValue(p.id, p.vaultId),
+                label: `${p.name}${suffix}`
+            };
+            const existing = grouped.get(group);
+            if (existing) {
+                existing.push(item);
+            } else {
+                grouped.set(group, [item]);
+            }
+        }
+        return Array.from(grouped.entries()).map(([group, items]) => ({ group, items }));
+    }, [playlists, hasMultipleVaults]);
+
+    const vaultMultiSelectData = useMemo(() => {
+        return availableVaults.map((v) => ({
+            value: v.vaultKey,
+            label: v.isOnline ? v.label : `${v.label} (Offline)`
+        }));
+    }, [availableVaults]);
+
     const handleSubmit = async (values: FormValues) => {
         const startDate = values.startMonth && values.startDay
             ? `${values.startMonth}-${values.startDay.padStart(2, '0')}`
@@ -133,11 +191,22 @@ export function RuleEditModal({
             ? `${values.endMonth}-${values.endDay.padStart(2, '0')}`
             : null;
 
+        const decodedPlaylist = decodePlaylistSelectValue(values.rulePlaylistEncoded);
+        const serializedVaultIds = values.ruleSource === 'entire_library'
+            ? serializeVaultIdsSetting(values.vaultPoolMode, values.selectedVaultKeys)
+            : null;
+
         const payload: RuleFormData = {
             name: values.ruleName.trim(),
             enabled: values.ruleEnabled ? 1 : 0,
             source: values.ruleSource,
-            playlist_id: values.ruleSource === 'playlist' && values.rulePlaylistId ? parseInt(values.rulePlaylistId, 10) : null,
+            vault_ids: serializedVaultIds,
+            playlist_id: values.ruleSource === 'playlist' && decodedPlaylist.playlistId
+                ? parseInt(decodedPlaylist.playlistId, 10)
+                : null,
+            playlist_vault_id: values.ruleSource === 'playlist' && decodedPlaylist.playlistVaultId
+                ? decodedPlaylist.playlistVaultId
+                : null,
             style: values.ruleStyle || null,
             days_of_week: values.selectedDays.length > 0 ? values.selectedDays.join(',') : null,
             start_date: startDate,
@@ -244,13 +313,47 @@ export function RuleEditModal({
                         {...form.getInputProps('ruleSource')}
                     />
 
+                    {form.values.ruleSource === 'entire_library' && hasMultipleVaults && (
+                        <>
+                            <Select
+                                label="Vault Pool Override"
+                                data={[
+                                    { value: 'main', label: `${availableVaults.find(v => v.isMain)?.label || 'Main Vault'} Only` },
+                                    { value: 'all', label: 'All Connected Online Vaults' },
+                                    { value: 'custom', label: 'Selected Vaults...' }
+                                ]}
+                                value={form.values.vaultPoolMode}
+                                onChange={(val) => {
+                                    const nextMode = (val as VaultPoolMode) || 'main';
+                                    form.setFieldValue('vaultPoolMode', nextMode);
+                                    if (nextMode === 'custom' && form.values.selectedVaultKeys.length === 0) {
+                                        form.setFieldValue(
+                                            'selectedVaultKeys',
+                                            availableVaults.map((v) => v.vaultKey)
+                                        );
+                                    }
+                                }}
+                            />
+                            {form.values.vaultPoolMode === 'custom' && (
+                                <MultiSelect
+                                    label="Included Vaults"
+                                    placeholder="Select vaults"
+                                    data={vaultMultiSelectData}
+                                    searchable
+                                    {...form.getInputProps('selectedVaultKeys')}
+                                />
+                            )}
+                        </>
+                    )}
+
                     {form.values.ruleSource === 'playlist' && (
                         <Select
                             label="Playlist Source"
                             placeholder="Select playlist"
-                            data={playlists.map(p => ({ label: p.name, value: String(p.id) }))}
+                            searchable
+                            data={playlistSelectData}
                             required
-                            {...form.getInputProps('rulePlaylistId')}
+                            {...form.getInputProps('rulePlaylistEncoded')}
                         />
                     )}
 

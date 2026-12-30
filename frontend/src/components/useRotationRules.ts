@@ -1,7 +1,8 @@
 /**
  * @file
  * Hook: useRotationRules
- * Description: Custom hook orchestrating TanStack Query reads and mutations for scheduled rotation rules.
+ * Description: Custom hook orchestrating TanStack Query reads and mutations for scheduled rotation rules,
+ * always pinned to the Main Vault rotation host and pooling playlists across all online connected vaults.
  */
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -13,17 +14,19 @@ import {
     getListRulesApiRotationRulesGetQueryKey,
     getGetActiveRuleApiRotationRulesActiveGetQueryKey
 } from '../api/generated/rotation-rules/rotation-rules';
-import { useReadPlaylistsApiPlaylistsGet } from '../api/generated/playlists/playlists';
 import type { RotationRule } from '../api/model/rotationRule';
 import type { RotationRuleCreate } from '../api/model/rotationRuleCreate';
 import type { RotationRuleUpdate } from '../api/model/rotationRuleUpdate';
 import type { PlaylistOption, RuleFormData } from '../types/rotation';
+import { useMultiVaultPlaylists } from '../pages/rotation/hooks/useMultiVaultPlaylists';
+import { useRotationHost, type RotationVaultOption } from '../pages/rotation/hooks/useRotationHost';
 import { PRIORITY_STEP } from './rotationRulesUtils';
 
 export interface UseRotationRulesReturn {
     rules: RotationRule[];
     activeRule: RotationRule | null;
     playlists: PlaylistOption[];
+    availableVaults: RotationVaultOption[];
     isLoading: boolean;
     error: Error | null;
     createRule: (formData: RuleFormData) => Promise<void>;
@@ -35,14 +38,25 @@ export interface UseRotationRulesReturn {
 
 export function useRotationRules(): UseRotationRulesReturn {
     const queryClient = useQueryClient();
+    const { hostRequestConfig, availableVaults } = useRotationHost();
+    const { playlists, isLoading: playlistsLoading, error: playlistsError } = useMultiVaultPlaylists();
 
-    const rulesQuery = useListRulesApiRotationRulesGet();
-    const activeRuleQuery = useGetActiveRuleApiRotationRulesActiveGet();
-    const playlistsQuery = useReadPlaylistsApiPlaylistsGet();
+    const rulesQuery = useListRulesApiRotationRulesGet(undefined, {
+        request: hostRequestConfig
+    });
+    const activeRuleQuery = useGetActiveRuleApiRotationRulesActiveGet(undefined, {
+        request: hostRequestConfig
+    });
 
-    const createMutation = useCreateRuleApiRotationRulesPost();
-    const updateMutation = useUpdateRuleApiRotationRulesIdPut();
-    const deleteMutation = useDeleteRuleApiRotationRulesIdDelete();
+    const createMutation = useCreateRuleApiRotationRulesPost({
+        request: hostRequestConfig
+    });
+    const updateMutation = useUpdateRuleApiRotationRulesIdPut({
+        request: hostRequestConfig
+    });
+    const deleteMutation = useDeleteRuleApiRotationRulesIdDelete({
+        request: hostRequestConfig
+    });
 
     const invalidateRules = async () => {
         await Promise.all([
@@ -53,13 +67,9 @@ export function useRotationRules(): UseRotationRulesReturn {
 
     const rules: RotationRule[] = rulesQuery.data ?? [];
     const activeRule: RotationRule | null = activeRuleQuery.data ?? null;
-    const playlists: PlaylistOption[] = (playlistsQuery.data ?? []).map(p => ({
-        id: p.id,
-        name: p.name
-    }));
 
-    const isLoading = rulesQuery.isLoading || activeRuleQuery.isLoading || playlistsQuery.isLoading;
-    const error = (rulesQuery.error || activeRuleQuery.error || playlistsQuery.error) as Error | null;
+    const isLoading = rulesQuery.isLoading || activeRuleQuery.isLoading || playlistsLoading;
+    const error = (rulesQuery.error || activeRuleQuery.error || playlistsError) as Error | null;
 
     const createRule = async (formData: RuleFormData) => {
         const maxPriority = rules.length > 0
@@ -70,7 +80,9 @@ export function useRotationRules(): UseRotationRulesReturn {
             name: formData.name,
             enabled: formData.enabled,
             source: formData.source,
+            vault_ids: formData.vault_ids,
             playlist_id: formData.playlist_id,
+            playlist_vault_id: formData.playlist_vault_id,
             style: formData.style,
             start_date: formData.start_date,
             end_date: formData.end_date,
@@ -89,7 +101,9 @@ export function useRotationRules(): UseRotationRulesReturn {
             name: formData.name,
             enabled: formData.enabled,
             source: formData.source,
+            vault_ids: formData.vault_ids,
             playlist_id: formData.playlist_id,
+            playlist_vault_id: formData.playlist_vault_id,
             style: formData.style,
             start_date: formData.start_date,
             end_date: formData.end_date,
@@ -134,6 +148,7 @@ export function useRotationRules(): UseRotationRulesReturn {
         rules,
         activeRule,
         playlists,
+        availableVaults,
         isLoading,
         error,
         createRule,

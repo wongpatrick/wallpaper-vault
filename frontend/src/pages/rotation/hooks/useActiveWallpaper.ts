@@ -1,5 +1,7 @@
 /**
  * @file Active wallpaper and SSE hook for rotation management.
+ * Always binds reads, SSE stream, and active-wallpaper mutations to the Main Vault rotation host,
+ * routing cross-vault Favorite/Blacklist actions to the owning vault automatically.
  */
 /* eslint-disable no-magic-numbers */
 import { useState, useEffect, useMemo, useCallback } from 'react';
@@ -9,33 +11,51 @@ import {
     useReadCurrentWallpaperApiRotationHistoryCurrentGet,
     useReadWallpaperHistoryApiRotationHistoryHistoryGet,
     useTriggerSkipApiRotationHistorySkipPost,
-    useReadCurrentMonitorsWallpapersApiRotationHistoryCurrentMonitorsGet
+    useReadCurrentMonitorsWallpapersApiRotationHistoryCurrentMonitorsGet,
+    useUpdateVaultWallpaperImageApiRotationHistoryVaultImageVaultIdImageIdPatch
 } from '../../../api/generated/rotation-history/rotation-history';
 import { getGetActiveRuleApiRotationRulesActiveGetQueryKey } from '../../../api/generated/rotation-rules/rotation-rules';
 import { useUpdateImageApiImagesImageIdPatch } from '../../../api/generated/images/images';
-import { API_BASE_URL } from '../../../config';
-import { AXIOS_INSTANCE } from '../../../api/axios-instance';
 import type { ImageDetail } from '../../../api/model';
 import type { MonitorInfo } from './useMonitors';
+import { useRotationHost } from './useRotationHost';
+
+export function getWallpaperSelectionKey(img: { id: number; vault_id?: string | null }): string {
+    return `${img.vault_id || 'main'}:${img.id}`;
+}
 
 export function useActiveWallpaper(monitors: MonitorInfo[], activeMonitorPreview: string) {
     const queryClient = useQueryClient();
     const { showNotification } = useAppNotifications();
+    const { hostBaseUrl, hostApiKey, hostRequestConfig, mainVault } = useRotationHost();
+
     const { data: currentImage, isLoading: currentLoading, refetch: refetchCurrent } = 
         useReadCurrentWallpaperApiRotationHistoryCurrentGet(undefined, {
-            query: { retry: false }
+            query: { retry: false },
+            request: hostRequestConfig
         });
         
     const { data: historyList, isLoading: historyLoading, refetch: refetchHistory } = 
-        useReadWallpaperHistoryApiRotationHistoryHistoryGet();
+        useReadWallpaperHistoryApiRotationHistoryHistoryGet(undefined, {
+            request: hostRequestConfig
+        });
 
     const { data: currentMonitors, refetch: refetchCurrentMonitors } = 
-        useReadCurrentMonitorsWallpapersApiRotationHistoryCurrentMonitorsGet();
+        useReadCurrentMonitorsWallpapersApiRotationHistoryCurrentMonitorsGet(undefined, {
+            request: hostRequestConfig
+        });
 
-    const skipMutation = useTriggerSkipApiRotationHistorySkipPost();
-    const updateImageMutation = useUpdateImageApiImagesImageIdPatch();
+    const skipMutation = useTriggerSkipApiRotationHistorySkipPost({
+        request: hostRequestConfig
+    });
+    const updateImageMutation = useUpdateImageApiImagesImageIdPatch({
+        request: hostRequestConfig
+    });
+    const updateVaultImageMutation = useUpdateVaultWallpaperImageApiRotationHistoryVaultImageVaultIdImageIdPatch({
+        request: hostRequestConfig
+    });
 
-    const [selectedImageId, setSelectedImageId] = useState<number | null>(null);
+    const [selectedImageKey, setSelectedImageKey] = useState<string | null>(null);
     const [activeWallpapers, setActiveWallpapers] = useState<Record<string, ImageDetail>>({});
     const [systemWallpapers, setSystemWallpapers] = useState<Array<{ comIndex: number; wallpaper: string }>>([]);
 
@@ -50,22 +70,24 @@ export function useActiveWallpaper(monitors: MonitorInfo[], activeMonitorPreview
         const filename = pathStr.split(/[/\\]/).pop();
         if (!filename) return null;
         
-        if (currentImage) {
+        if (currentImage && !currentImage.vault_id) {
             if (currentImage.filename === filename || currentImage.local_path?.replace(/\\/g, '/').endsWith(filename)) {
                 return currentImage.id;
             }
         }
         
         if (historyList) {
-            const found = historyList.find(img => img.filename === filename || img.local_path?.replace(/\\/g, '/').endsWith(filename));
+            const found = historyList.find(
+                img => !img.vault_id && (img.filename === filename || img.local_path?.replace(/\\/g, '/').endsWith(filename))
+            );
             if (found) return found.id;
         }
         
         const nameWithoutExt = filename.substring(0, filename.lastIndexOf('.'));
         if (/^\d+$/.test(nameWithoutExt)) {
             const parsedId = parseInt(nameWithoutExt, 10);
-            if (currentImage && currentImage.id === parsedId) return currentImage.id;
-            if (historyList?.some(img => img.id === parsedId)) return parsedId;
+            if (currentImage && !currentImage.vault_id && currentImage.id === parsedId) return currentImage.id;
+            if (historyList?.some(img => !img.vault_id && img.id === parsedId)) return parsedId;
         }
         
         return null;
@@ -99,11 +121,9 @@ export function useActiveWallpaper(monitors: MonitorInfo[], activeMonitorPreview
     }, [fetchSystemWallpapers]);
 
     useEffect(() => {
-        const baseURL = localStorage.getItem('backend_url') || AXIOS_INSTANCE.defaults.baseURL || API_BASE_URL;
-        const token = localStorage.getItem('api_key') || '';
-        const url = new URL(`${baseURL}/api/rotation-history/events`);
-        if (token) {
-            url.searchParams.append('api_key', token);
+        const url = new URL(`${hostBaseUrl}/api/rotation-history/events`);
+        if (hostApiKey) {
+            url.searchParams.append('api_key', hostApiKey);
         }
         const eventSource = new EventSource(url.toString());
         
@@ -121,10 +141,12 @@ export function useActiveWallpaper(monitors: MonitorInfo[], activeMonitorPreview
                     refetchCurrentMonitors();
                     void queryClient.invalidateQueries({ queryKey: getGetActiveRuleApiRotationRulesActiveGetQueryKey() });
                     const target = data.target_monitor || 'all';
-                    setActiveWallpapers(prev => ({
-                        ...prev,
-                        [target]: data.image
-                    }));
+                    if (data.image) {
+                        setActiveWallpapers(prev => ({
+                            ...prev,
+                            [target]: data.image
+                        }));
+                    }
                     fetchSystemWallpapers();
                 } else if (data.event === 'ping') {
                     void queryClient.invalidateQueries({ queryKey: getGetActiveRuleApiRotationRulesActiveGetQueryKey() });
@@ -137,79 +159,67 @@ export function useActiveWallpaper(monitors: MonitorInfo[], activeMonitorPreview
         return () => {
             eventSource.close();
         };
-    }, [refetchCurrent, refetchHistory, refetchCurrentMonitors, fetchSystemWallpapers, queryClient]);
+    }, [hostBaseUrl, hostApiKey, refetchCurrent, refetchHistory, refetchCurrentMonitors, fetchSystemWallpapers, queryClient]);
 
     const activeWallpaper = useMemo(() => {
         if (activeMonitorPreview === 'all') {
             const primaryMonitor = monitors.find(m => m.bounds.x === 0 && m.bounds.y === 0) || monitors.find(m => m.winNum === 1);
             const primaryIdx = primaryMonitor ? String(primaryMonitor.index) : '0';
 
+            const primaryActive = activeWallpapers[primaryIdx];
+            if (primaryActive) return primaryActive;
+
+            if (currentMonitors && currentMonitors[primaryIdx]) {
+                return currentMonitors[primaryIdx] as unknown as ImageDetail;
+            }
+
             const primaryIdxNum = parseInt(primaryIdx, 10);
             const sysWp = systemWallpapers.find(w => w.comIndex === primaryIdxNum);
             if (sysWp && sysWp.wallpaper) {
                 const resolvedId = resolveImageFromPath(sysWp.wallpaper);
                 if (resolvedId) {
-                    if (currentImage && currentImage.id === resolvedId) return currentImage;
-                    const found = historyList?.find(img => img.id === resolvedId);
+                    if (currentImage && !currentImage.vault_id && currentImage.id === resolvedId) return currentImage as unknown as ImageDetail;
+                    const found = historyList?.find(img => !img.vault_id && img.id === resolvedId);
                     if (found) return found;
-                    if (currentMonitors) {
-                        const monitorImg = currentMonitors[primaryIdx];
-                        if (monitorImg && monitorImg.id === resolvedId) return monitorImg;
-                        const globalImg = currentMonitors['global'];
-                        if (globalImg && globalImg.id === resolvedId) return globalImg;
-                    }
                 }
             }
 
-            const primaryActive = activeWallpapers[primaryIdx];
-            if (primaryActive) return primaryActive;
-
-            if (currentMonitors && currentMonitors[primaryIdx]) {
-                return currentMonitors[primaryIdx];
-            }
-
-            if (currentMonitors && currentMonitors['global']) return currentMonitors['global'];
-            return currentImage;
-        }
-
-        const monitorIdxNum = parseInt(activeMonitorPreview, 10);
-
-        const sysWallpaper = systemWallpapers.find(w => w.comIndex === monitorIdxNum);
-        if (sysWallpaper && sysWallpaper.wallpaper) {
-            const resolvedId = resolveImageFromPath(sysWallpaper.wallpaper);
-            if (resolvedId) {
-                if (currentImage && currentImage.id === resolvedId) return currentImage;
-                const found = historyList?.find(img => img.id === resolvedId);
-                if (found) return found;
-
-                if (currentMonitors) {
-                    const monitorImg = currentMonitors[activeMonitorPreview];
-                    if (monitorImg && monitorImg.id === resolvedId) return monitorImg;
-                    const globalImg = currentMonitors['global'];
-                    if (globalImg && globalImg.id === resolvedId) return globalImg;
-                }
-            }
+            if (currentMonitors && currentMonitors['global']) return currentMonitors['global'] as unknown as ImageDetail;
+            return currentImage as unknown as ImageDetail | undefined;
         }
 
         const active = activeWallpapers[activeMonitorPreview];
         if (active) return active;
 
         if (currentMonitors && currentMonitors[activeMonitorPreview]) {
-            return currentMonitors[activeMonitorPreview];
+            return currentMonitors[activeMonitorPreview] as unknown as ImageDetail;
+        }
+
+        const monitorIdxNum = parseInt(activeMonitorPreview, 10);
+        const sysWallpaper = systemWallpapers.find(w => w.comIndex === monitorIdxNum);
+        if (sysWallpaper && sysWallpaper.wallpaper) {
+            const resolvedId = resolveImageFromPath(sysWallpaper.wallpaper);
+            if (resolvedId) {
+                if (currentImage && !currentImage.vault_id && currentImage.id === resolvedId) return currentImage as unknown as ImageDetail;
+                const found = historyList?.find(img => !img.vault_id && img.id === resolvedId);
+                if (found) return found;
+            }
         }
 
         if (currentMonitors && currentMonitors['global']) {
-            return currentMonitors['global'];
+            return currentMonitors['global'] as unknown as ImageDetail;
         }
 
-        return currentImage;
+        return currentImage as unknown as ImageDetail | undefined;
     }, [activeMonitorPreview, activeWallpapers, currentImage, historyList, currentMonitors, systemWallpapers, resolveImageFromPath, monitors]);
 
     const focusedImage = useMemo(() => {
-        if (selectedImageId === null) return activeWallpaper;
-        if (activeWallpaper && activeWallpaper.id === selectedImageId) return activeWallpaper;
-        return historyList?.find(img => img.id === selectedImageId) || activeWallpaper;
-    }, [selectedImageId, activeWallpaper, historyList]);
+        if (selectedImageKey === null) return activeWallpaper;
+        if (activeWallpaper && getWallpaperSelectionKey(activeWallpaper) === selectedImageKey) {
+            return activeWallpaper;
+        }
+        return historyList?.find(img => getWallpaperSelectionKey(img) === selectedImageKey) || activeWallpaper;
+    }, [selectedImageKey, activeWallpaper, historyList]);
 
     const handleSkip = async () => {
         try {
@@ -222,14 +232,31 @@ export function useActiveWallpaper(monitors: MonitorInfo[], activeMonitorPreview
         }
     };
 
+    const isCrossVaultImage = useCallback((img: { vault_id?: string | null }) => {
+        return Boolean(
+            img.vault_id &&
+            img.vault_id !== 'main' &&
+            img.vault_id !== 'local-vault' &&
+            img.vault_id !== mainVault?.vaultId
+        );
+    }, [mainVault?.vaultId]);
+
     const handleToggleFavorite = async () => {
         if (!focusedImage) return;
         try {
             const nextFav = !focusedImage.is_favorite;
-            await updateImageMutation.mutateAsync({
-                imageId: focusedImage.id,
-                data: { is_favorite: nextFav }
-            });
+            if (isCrossVaultImage(focusedImage)) {
+                await updateVaultImageMutation.mutateAsync({
+                    vaultId: focusedImage.vault_id!,
+                    imageId: focusedImage.id,
+                    data: { is_favorite: nextFav }
+                });
+            } else {
+                await updateImageMutation.mutateAsync({
+                    imageId: focusedImage.id,
+                    data: { is_favorite: nextFav }
+                });
+            }
             showNotification({ 
                 title: 'Success', 
                 message: nextFav ? 'Marked as Favorite' : 'Removed from Favorites', 
@@ -237,6 +264,7 @@ export function useActiveWallpaper(monitors: MonitorInfo[], activeMonitorPreview
             });
             refetchCurrent();
             refetchHistory();
+            refetchCurrentMonitors();
         } catch {
             showNotification({ title: 'Error', message: 'Failed to update image details', color: 'red' });
         }
@@ -245,33 +273,42 @@ export function useActiveWallpaper(monitors: MonitorInfo[], activeMonitorPreview
     const handleBlacklist = async () => {
         if (!focusedImage) return;
         try {
-            await updateImageMutation.mutateAsync({
-                imageId: focusedImage.id,
-                data: { is_blacklisted: true }
-            });
+            if (isCrossVaultImage(focusedImage)) {
+                await updateVaultImageMutation.mutateAsync({
+                    vaultId: focusedImage.vault_id!,
+                    imageId: focusedImage.id,
+                    data: { is_blacklisted: true }
+                });
+            } else {
+                await updateImageMutation.mutateAsync({
+                    imageId: focusedImage.id,
+                    data: { is_blacklisted: true }
+                });
+            }
             showNotification({ 
                 title: 'Success', 
                 message: 'Wallpaper blacklisted (excluded from future rotations)', 
                 color: 'orange' 
             });
-            setSelectedImageId(null);
+            setSelectedImageKey(null);
             refetchCurrent();
             refetchHistory();
+            refetchCurrentMonitors();
         } catch {
             showNotification({ title: 'Error', message: 'Failed to blacklist image', color: 'red' });
         }
     };
 
     return {
-        currentImage,
+        currentImage: currentImage as unknown as ImageDetail | undefined,
         currentLoading,
         historyList,
         historyLoading,
-        currentMonitors,
+        currentMonitors: currentMonitors as unknown as Record<string, ImageDetail> | undefined,
         activeWallpapers,
         systemWallpapers,
-        selectedImageId,
-        setSelectedImageId,
+        selectedImageKey,
+        setSelectedImageKey,
         activeWallpaper,
         focusedImage,
         handleSkip,

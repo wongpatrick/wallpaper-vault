@@ -19,7 +19,9 @@ class RotationRuleBase(BaseModel):
     
     # Overrides
     source: str = Field(..., description="Wallpaper source: 'entire_library' or 'playlist'.")
+    vault_ids: Optional[str] = Field(None, description="Target vault specification when source is 'entire_library' ('all', 'main', or JSON list of vault UUIDs).")
     playlist_id: Optional[int] = Field(None, description="Specific playlist ID to rotate from (if source is 'playlist').")
+    playlist_vault_id: Optional[str] = Field(None, description="UUID of the vault owning playlist_id (None or 'main' for Main Vault).")
     style: Optional[str] = Field(None, description="Wallpaper fit style override.")
 
 class RotationRuleCreate(RotationRuleBase):
@@ -35,7 +37,9 @@ class RotationRuleUpdate(BaseModel):
     start_time: Optional[str] = None
     end_time: Optional[str] = None
     source: Optional[str] = None
+    vault_ids: Optional[str] = None
     playlist_id: Optional[int] = None
+    playlist_vault_id: Optional[str] = None
     style: Optional[str] = None
 
 class RotationRule(RotationRuleBase):

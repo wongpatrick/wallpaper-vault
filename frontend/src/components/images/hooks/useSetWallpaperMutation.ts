@@ -90,9 +90,14 @@ export function useSetWallpaperMutation({
         setIsApplying(true);
         try {
             const monitorIndex = targetMonitor === 'all' ? -1 : parseInt(targetMonitor, 10);
+            const originVaultId =
+                (image as ImageModel & { _vaultId?: string }).vault_id ||
+                undefined;
 
             if (window.electron?.setWallpaper) {
-                const res = await window.electron.setWallpaper(image.id, monitorIndex, fitStyle);
+                const res = originVaultId
+                    ? await window.electron.setWallpaper(image.id, monitorIndex, fitStyle, originVaultId)
+                    : await window.electron.setWallpaper(image.id, monitorIndex, fitStyle);
                 if (res && res.success === false) {
                     throw new Error(res.error || 'Failed to set wallpaper natively');
                 }
@@ -101,6 +106,7 @@ export function useSetWallpaperMutation({
                 await setWallpaperMutation.mutateAsync({
                     data: {
                         image_id: image.id,
+                        ...(originVaultId ? { vault_id: originVaultId } : {}),
                         target_monitor: targetMonitor,
                         style: fitStyle
                     }

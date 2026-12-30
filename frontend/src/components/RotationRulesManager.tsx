@@ -22,6 +22,7 @@ export function RotationRulesManager() {
         rules,
         activeRule,
         playlists,
+        availableVaults,
         isLoading,
         error,
         createRule,
@@ -30,6 +31,21 @@ export function RotationRulesManager() {
         toggleRule,
         reorderRules
     } = useRotationRules();
+
+    const resolveRulePlaylistName = (rule: RotationRule): string | undefined => {
+        const ruleVault = rule.playlist_vault_id || null;
+        const matched = playlists.find(
+            (p) =>
+                p.id === rule.playlist_id &&
+                ((p.vaultId || null) === ruleVault || (!ruleVault && !p.vaultId))
+        );
+        if (!matched) {
+            return ruleVault ? `#${rule.playlist_id ?? ''} (${ruleVault.slice(0, 8)})` : undefined;
+        }
+        return ruleVault && matched.vaultLabel
+            ? `${matched.name} (${matched.vaultLabel})`
+            : matched.name;
+    };
 
     const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
     const [modalOpen, setModalOpen] = useState(false);
@@ -223,7 +239,7 @@ export function RotationRulesManager() {
                             index={index}
                             isCurrentlyActive={activeRule?.id === rule.id}
                             isDraggingOver={dragOverIndex === index}
-                            playlistName={playlists.find(p => p.id === rule.playlist_id)?.name}
+                            playlistName={resolveRulePlaylistName(rule)}
                             isFirst={index === 0}
                             isLast={index === rules.length - 1}
                             onDragStart={handleDragStart}
@@ -245,6 +261,7 @@ export function RotationRulesManager() {
                 rule={editingRule}
                 initialDatePreset={initialDatePreset}
                 playlists={playlists}
+                availableVaults={availableVaults}
                 onSave={handleSaveRule}
             />
         </Stack>

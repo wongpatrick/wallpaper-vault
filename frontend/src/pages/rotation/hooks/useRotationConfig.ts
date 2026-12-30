@@ -1,11 +1,11 @@
 /**
  * @file Rotation configuration and profiles management hook.
+ * Always binds reads and writes to the unified Main Vault rotation host.
  */
 /* eslint-disable no-magic-numbers */
 import { useState, useEffect } from 'react';
 import { useAppNotifications } from '../../../hooks/useAppNotifications';
 import { useReadSettingsApiSettingsGet, useUpdateSettingApiSettingsKeyPut } from '../../../api/generated/settings/settings';
-import { useReadPlaylistsApiPlaylistsGet } from '../../../api/generated/playlists/playlists';
 import {
     useListProfilesApiRotationProfilesGet,
     useSaveProfileApiRotationProfilesPost,
@@ -14,13 +14,17 @@ import {
 } from '../../../api/generated/rotation-profiles/rotation-profiles';
 import { useTriggerSkipApiRotationHistorySkipPost } from '../../../api/generated/rotation-history/rotation-history';
 import type { MonitorInfo } from './useMonitors';
+import { useRotationHost } from './useRotationHost';
+import { useMultiVaultPlaylists } from './useMultiVaultPlaylists';
 
 export interface ConfigState {
     mode: 'displayfusion' | 'native';
     interval: number;
     favProb: number;
     source: 'entire_library' | 'playlist';
+    vaultIds?: string;
     playlistId: string;
+    playlistVaultId?: string;
     style: 'fill' | 'fit' | 'stretch' | 'tile' | 'center' | 'span';
     overrideEnabled?: boolean;
     paused?: boolean;
@@ -28,16 +32,32 @@ export interface ConfigState {
 
 export function useRotationConfig(monitors: MonitorInfo[]) {
     const { showNotification } = useAppNotifications();
-    const { data: playlists } = useReadPlaylistsApiPlaylistsGet();
-    const { data: dbSettings, refetch: refetchSettings } = useReadSettingsApiSettingsGet();
+    const { hostRequestConfig, availableVaults, hostBaseUrl, isNonHostActive, activeContextLabel } = useRotationHost();
+    const { playlists } = useMultiVaultPlaylists();
 
-    const updateSetting = useUpdateSettingApiSettingsKeyPut();
-    const skipMutation = useTriggerSkipApiRotationHistorySkipPost();
+    const { data: dbSettings, refetch: refetchSettings } = useReadSettingsApiSettingsGet(undefined, {
+        request: hostRequestConfig
+    });
 
-    const { data: profiles, refetch: refetchProfiles } = useListProfilesApiRotationProfilesGet();
-    const saveProfileMutation = useSaveProfileApiRotationProfilesPost();
-    const applyProfileMutation = useApplyProfileApiRotationProfilesIdApplyPost();
-    const deleteProfileMutation = useDeleteProfileApiRotationProfilesIdDelete();
+    const updateSetting = useUpdateSettingApiSettingsKeyPut({
+        request: hostRequestConfig
+    });
+    const skipMutation = useTriggerSkipApiRotationHistorySkipPost({
+        request: hostRequestConfig
+    });
+
+    const { data: profiles, refetch: refetchProfiles } = useListProfilesApiRotationProfilesGet(undefined, {
+        request: hostRequestConfig
+    });
+    const saveProfileMutation = useSaveProfileApiRotationProfilesPost({
+        request: hostRequestConfig
+    });
+    const applyProfileMutation = useApplyProfileApiRotationProfilesIdApplyPost({
+        request: hostRequestConfig
+    });
+    const deleteProfileMutation = useDeleteProfileApiRotationProfilesIdDelete({
+        request: hostRequestConfig
+    });
 
     const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
     const [saveModalOpen, setSaveModalOpen] = useState(false);
@@ -51,7 +71,9 @@ export function useRotationConfig(monitors: MonitorInfo[]) {
         interval: 15,
         favProb: 40,
         source: 'entire_library',
+        vaultIds: 'main',
         playlistId: '',
+        playlistVaultId: '',
         style: 'fill',
         paused: false
     });
@@ -66,7 +88,9 @@ export function useRotationConfig(monitors: MonitorInfo[]) {
             const gMode = getVal('wallpaper_rotation_mode', 'displayfusion') as 'displayfusion' | 'native';
             const gInt = parseInt(getVal('wallpaper_rotation_interval', '15'), 10) || 15;
             const gSrc = getVal('wallpaper_rotation_source', 'entire_library') as 'entire_library' | 'playlist';
+            const gVaultIds = getVal('wallpaper_rotation_vault_ids', 'main') || 'main';
             const gPlay = getVal('wallpaper_rotation_playlist_id', '');
+            const gPlayVault = getVal('wallpaper_rotation_playlist_vault_id', '');
             const gFav = Math.round(parseFloat(getVal('favorite_rotation_probability', '0.4')) * 100);
             const gStyle = getVal('wallpaper_rotation_style', 'fill') as ConfigState['style'];
             const gPaused = getVal('wallpaper_rotation_paused', 'false') === 'true';
@@ -75,7 +99,9 @@ export function useRotationConfig(monitors: MonitorInfo[]) {
                 mode: gMode,
                 interval: gInt,
                 source: gSrc,
+                vaultIds: gVaultIds,
                 playlistId: gPlay,
+                playlistVaultId: gPlayVault,
                 favProb: gFav,
                 style: gStyle,
                 paused: gPaused
@@ -91,7 +117,9 @@ export function useRotationConfig(monitors: MonitorInfo[]) {
                     mode: (overrideEnabled ? getVal(`monitor_${idx}_wallpaper_rotation_mode`, gMode) : gMode) as 'displayfusion' | 'native',
                     interval: overrideEnabled ? (parseInt(getVal(`monitor_${idx}_wallpaper_rotation_interval`, String(gInt)), 10) || 15) : gInt,
                     source: (overrideEnabled ? getVal(`monitor_${idx}_wallpaper_rotation_source`, gSrc) : gSrc) as 'entire_library' | 'playlist',
+                    vaultIds: overrideEnabled ? (getVal(`monitor_${idx}_wallpaper_rotation_vault_ids`, gVaultIds) || 'main') : gVaultIds,
                     playlistId: overrideEnabled ? getVal(`monitor_${idx}_wallpaper_rotation_playlist_id`, gPlay) : gPlay,
+                    playlistVaultId: overrideEnabled ? getVal(`monitor_${idx}_wallpaper_rotation_playlist_vault_id`, gPlayVault) : gPlayVault,
                     favProb: overrideEnabled ? (Math.round(parseFloat(getVal(`monitor_${idx}_favorite_rotation_probability`, String(gFav / 100))) * 100)) : gFav,
                     style: (overrideEnabled ? getVal(`monitor_${idx}_wallpaper_rotation_style`, gStyle) : gStyle) as ConfigState['style']
                 };
@@ -136,7 +164,9 @@ export function useRotationConfig(monitors: MonitorInfo[]) {
             const promises = [
                 updateSetting.mutateAsync({ key: 'wallpaper_rotation_mode', data: { value: globalConfig.mode, description: 'Global wallpaper rotation mode' } }),
                 updateSetting.mutateAsync({ key: 'wallpaper_rotation_source', data: { value: globalConfig.source, description: 'Global wallpaper rotation source' } }),
+                updateSetting.mutateAsync({ key: 'wallpaper_rotation_vault_ids', data: { value: globalConfig.vaultIds || 'main', description: 'Global wallpaper rotation vault pool' } }),
                 updateSetting.mutateAsync({ key: 'wallpaper_rotation_playlist_id', data: { value: globalConfig.playlistId, description: 'Global wallpaper rotation playlist ID' } }),
+                updateSetting.mutateAsync({ key: 'wallpaper_rotation_playlist_vault_id', data: { value: globalConfig.playlistVaultId || '', description: 'Global wallpaper rotation playlist owning vault ID' } }),
                 updateSetting.mutateAsync({ key: 'favorite_rotation_probability', data: { value: String(globalConfig.favProb / 100), description: 'Global favorite rotation probability' } }),
                 updateSetting.mutateAsync({ key: 'wallpaper_rotation_interval', data: { value: String(globalConfig.interval), description: 'Global wallpaper rotation interval' } }),
                 updateSetting.mutateAsync({ key: 'wallpaper_rotation_style', data: { value: globalConfig.style, description: 'Global wallpaper rotation position style' } }),
@@ -151,7 +181,9 @@ export function useRotationConfig(monitors: MonitorInfo[]) {
                     if (conf.overrideEnabled) {
                         promises.push(updateSetting.mutateAsync({ key: `monitor_${idx}_wallpaper_rotation_mode`, data: { value: conf.mode, description: `Monitor ${idx} rotation mode` } }));
                         promises.push(updateSetting.mutateAsync({ key: `monitor_${idx}_wallpaper_rotation_source`, data: { value: conf.source, description: `Monitor ${idx} rotation source` } }));
+                        promises.push(updateSetting.mutateAsync({ key: `monitor_${idx}_wallpaper_rotation_vault_ids`, data: { value: conf.vaultIds || 'main', description: `Monitor ${idx} rotation vault pool` } }));
                         promises.push(updateSetting.mutateAsync({ key: `monitor_${idx}_wallpaper_rotation_playlist_id`, data: { value: conf.playlistId, description: `Monitor ${idx} rotation playlist ID` } }));
+                        promises.push(updateSetting.mutateAsync({ key: `monitor_${idx}_wallpaper_rotation_playlist_vault_id`, data: { value: conf.playlistVaultId || '', description: `Monitor ${idx} rotation playlist owning vault ID` } }));
                         promises.push(updateSetting.mutateAsync({ key: `monitor_${idx}_favorite_rotation_probability`, data: { value: String(conf.favProb / 100), description: `Monitor ${idx} favorite probability` } }));
                         promises.push(updateSetting.mutateAsync({ key: `monitor_${idx}_wallpaper_rotation_interval`, data: { value: String(conf.interval), description: `Monitor ${idx} rotation interval` } }));
                         promises.push(updateSetting.mutateAsync({ key: `monitor_${idx}_wallpaper_rotation_style`, data: { value: conf.style, description: `Monitor ${idx} rotation position style` } }));
@@ -219,12 +251,14 @@ export function useRotationConfig(monitors: MonitorInfo[]) {
             showNotification({ title: 'Success', message: 'Profile settings applied successfully', color: 'green' });
             refetchSettings();
             
-            try {
-                await skipMutation.mutateAsync({
-                    params: { target_monitor: 'all' }
-                });
-            } catch {
-                // ignore
+            if (!globalConfig.paused) {
+                try {
+                    await skipMutation.mutateAsync({
+                        params: { target_monitor: 'all' }
+                    });
+                } catch {
+                    // ignore
+                }
             }
         } catch (err) {
             const error = err as { response?: { data?: { detail?: string } } };
@@ -257,6 +291,10 @@ export function useRotationConfig(monitors: MonitorInfo[]) {
 
     return {
         playlists,
+        availableVaults,
+        hostBaseUrl,
+        isNonHostActive,
+        activeContextLabel,
         dbSettings,
         globalConfig,
         setGlobalConfig,
