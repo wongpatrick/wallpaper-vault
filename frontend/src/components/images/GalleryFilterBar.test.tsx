@@ -28,6 +28,8 @@ const baseProps = {
     onFranchiseChange: vi.fn(),
     ratingFilter: 'all',
     onRatingChange: vi.fn(),
+    rotationStatusFilter: 'all',
+    onRotationStatusChange: vi.fn(),
     orientationFilter: 'all',
     onOrientationChange: vi.fn(),
     customRatio: '',
@@ -89,5 +91,23 @@ describe('GalleryFilterBar orientation controls', () => {
             />
         );
         expect(screen.getByText('Invalid ratio')).toBeInTheDocument();
+    });
+});
+
+describe('GalleryFilterBar rotation status controls', () => {
+    it('renders rotation status options and fires callback', () => {
+        const onRotationStatusChange = vi.fn();
+        render(
+            <GalleryFilterBar
+                {...baseProps}
+                onRotationStatusChange={onRotationStatusChange}
+            />
+        );
+        expect(screen.getByText('Rotation Status')).toBeInTheDocument();
+        expect(screen.getByText('Never Shown')).toBeInTheDocument();
+        expect(screen.getByText('Shown')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByText('Never Shown'));
+        expect(onRotationStatusChange).toHaveBeenCalledWith('never_shown');
     });
 });

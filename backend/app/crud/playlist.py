@@ -54,6 +54,11 @@ def apply_smart_playlist_rules_to_query(query, rules: dict):
     if creator_id:
         query = query.filter(Set.creators.any(Creator.id == creator_id))
 
+    rotation_status = rules.get("rotation_status")
+    if rotation_status:
+        from app.crud.image import apply_rotation_status_filter
+        query = apply_rotation_status_filter(query, rotation_status=rotation_status)
+
     return query
 
 

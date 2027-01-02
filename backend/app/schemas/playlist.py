@@ -14,6 +14,7 @@ class SmartPlaylistRules(BaseModel):
     min_width: Optional[int] = Field(None, description="Minimum image width.")
     min_height: Optional[int] = Field(None, description="Minimum image height.")
     creator_id: Optional[int] = Field(None, description="Filter by creator ID.")
+    rotation_status: Optional[Literal["all", "never_shown", "shown"]] = Field(None, description="Filter by rotation history status (all, never_shown, shown).")
     sort_by: Optional[Literal["created_at", "date_added", "filename", "resolution", "file_size", "rating"]] = Field("created_at", description="Field to sort by: created_at, date_added, filename, resolution, file_size, rating.")
     sort_dir: Optional[Literal["asc", "desc"]] = Field("desc", description="Sort direction: asc or desc.")
 

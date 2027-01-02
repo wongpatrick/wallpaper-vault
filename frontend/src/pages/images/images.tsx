@@ -67,6 +67,7 @@ export default function Images() {
         limit: PAGE_SIZE,
         search: filters.search || undefined,
         rating: filters.ratingFilter === 'all' ? undefined : filters.ratingFilter,
+        rotation_status: filters.rotationStatusFilter === 'all' ? undefined : filters.rotationStatusFilter,
         orientation: filters.orientationFilter === 'all' ? undefined : filters.orientationFilter,
         aspect_ratio: filters.orientationFilter === 'custom' && filters.customRatio ? filters.customRatio : undefined,
         tag: filters.tagFilter,
@@ -181,6 +182,8 @@ export default function Images() {
                         onFranchiseChange={filters.handleFranchiseChange}
                         ratingFilter={filters.ratingFilter}
                         onRatingChange={filters.handleRatingChange}
+                        rotationStatusFilter={filters.rotationStatusFilter}
+                        onRotationStatusChange={filters.handleRotationStatusChange}
                         orientationFilter={filters.orientationFilter}
                         onOrientationChange={filters.handleOrientationChange}
                         customRatio={filters.localCustomRatio}

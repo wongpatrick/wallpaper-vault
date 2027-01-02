@@ -13,6 +13,7 @@ import { RotationHeader } from './components/RotationHeader';
 import { ActiveWallpaperPreview } from './components/ActiveWallpaperPreview';
 import { MonitorGrid } from './components/MonitorGrid';
 import { GlobalConfigForm } from './components/GlobalConfigForm';
+import { RotationAnalyticsCard } from './components/RotationAnalyticsCard';
 import { RotationFormProvider } from './context/RotationFormProvider';
 
 export default function RotationManagement() {
@@ -120,6 +121,8 @@ export default function RotationManagement() {
                         </RotationFormProvider>
                     </Stack>
                 </SimpleGrid>
+
+                <RotationAnalyticsCard />
             </Stack>
         </Container>
     );
