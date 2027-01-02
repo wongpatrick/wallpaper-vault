@@ -183,3 +183,31 @@ def test_startup_migration_cleans_legacy_creator_aliases():
         rows = conn.execute(text("SELECT creator_id, alias FROM creator_aliases ORDER BY creator_id, alias")).fetchall()
         assert rows == [(1, "Aqua"), (2, "Shared")]
     engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_import_set_resolves_creator_alias(db_session):
+    from app.crud.creator import create_creator, get_creator_by_name_or_alias
+    from app.schemas.creator import CreatorCreate
+    from app.schemas.set import SetImport
+    from app.services.set_crud_service import import_set
+
+    canonical = await create_creator(
+        db_session,
+        CreatorCreate(canonical_name="水淼Aqua", aliases=["Aqua"]),
+    )
+
+    resolved = await get_creator_by_name_or_alias(db_session, "aqua")
+    assert resolved is not None
+    assert resolved.id == canonical.id
+
+    imported_set = await import_set(
+        db_session,
+        SetImport(
+            title="Alias Import Test Set",
+            local_path="/tmp/alias-import-test",
+            creator_names=["aqua"],
+        ),
+    )
+    assert [c.id for c in imported_set.creators] == [canonical.id]
+    assert [c.canonical_name for c in imported_set.creators] == ["水淼Aqua"]

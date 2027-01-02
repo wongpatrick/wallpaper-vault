@@ -29,7 +29,7 @@ from app.core.image_analysis import calculate_dominant_color, calculate_phash
 from app.core.log_utils import safe_log_val as _safe_log_val
 from app.core.utils import sanitize_filename
 from app.core.vault_utils import resolve_vault_root
-from app.crud.creator import create_creator, get_creator_by_name
+from app.crud.creator import create_creator, get_creator_by_name_or_alias
 from app.crud.tag import get_tags_by_names
 from app.db.session import SessionLocal
 from app.models.image import Image as ImageModel
@@ -127,7 +127,7 @@ async def execute_import_item(
 
         db_creators = []
         for name in creator_names:
-            c = await get_creator_by_name(db, name)
+            c = await get_creator_by_name_or_alias(db, name)
             if not c:
                 c = await create_creator(db, CreatorCreate(canonical_name=name))
             db_creators.append(c)
@@ -508,7 +508,7 @@ async def _import_images_background_task_impl(
             raw_names = re.split(r"\s*[\&＆,/+]\s*", creator_name)
             creator_names = [n.strip() for n in raw_names if n.strip()]
             for name in creator_names:
-                c = await get_creator_by_name(db, name)
+                c = await get_creator_by_name_or_alias(db, name)
                 if not c:
                     c = await create_creator(db, CreatorCreate(canonical_name=name))
                 db_creators.append(c)

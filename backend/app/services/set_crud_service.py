@@ -22,7 +22,7 @@ from app.core.image_analysis import calculate_dominant_color, calculate_phash
 from app.core.utils import sanitize_filename
 from app.core.vault_utils import resolve_vault_root
 from app.crud import set as crud_set
-from app.crud.creator import create_creator, get_creator_by_name
+from app.crud.creator import create_creator, get_creator_by_name_or_alias
 from app.models.creator import Creator
 from app.models.image import Image
 from app.models.set import Set
@@ -271,7 +271,7 @@ async def merge_sets(
 async def import_set(db: AsyncSession, set_in: SetImport) -> Set:
     db_creators = []
     for name in set_in.creator_names:
-        creator = await get_creator_by_name(db, name)
+        creator = await get_creator_by_name_or_alias(db, name)
         if not creator:
             creator = await create_creator(
                 db, CreatorCreate(canonical_name=name)
