@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.core.parsing import DASH_SPLIT_PATTERN, FALLBACK_DASH_SPLIT_PATTERN
-from app.crud.creator import get_creator_by_name
+from app.crud.creator import get_creator_by_name_or_alias
 from app.crud.settings import get_setting
 from app.schemas.set import BatchImportItem, BatchImportRequest
 
@@ -145,7 +145,7 @@ async def parse_and_validate_candidates(
             creator_ids = []
             all_resolved = True
             for cname in creator_names:
-                c = await get_creator_by_name(db, cname)
+                c = await get_creator_by_name_or_alias(db, cname)
                 if c:
                     creator_ids.append(c.id)
                 else:

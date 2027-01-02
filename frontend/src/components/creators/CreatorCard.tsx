@@ -61,6 +61,11 @@ export const CreatorCard = memo(function CreatorCard({ creator }: CreatorCardPro
                 <Text fw={500} size="lg" ta="center" style={{ lineHeight: 1.2 }}>
                     {creator.canonical_name}
                 </Text>
+                {creator.aliases && creator.aliases.length > 0 && (
+                    <Text size="xs" c="dimmed" ta="center" lineClamp={1} mt={-8}>
+                        aka {creator.aliases.join(', ')}
+                    </Text>
+                )}
                 {isAggregated && creator._vaultLabel && (
                     <Badge variant="dot" color="teal" size="xs">
                         {creator._vaultLabel}

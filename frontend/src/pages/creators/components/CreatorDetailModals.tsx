@@ -35,8 +35,9 @@ export function CreatorDetailModals({
         canonical_name: creator.canonical_name,
         type: creator.type || 'Creator',
         notes: creator.notes || '',
+        aliases: creator.aliases || [],
         socials: creator.socials ? creator.socials.map(s => ({ platform: s.platform as PlatformType, url: s.url })) : []
-    }), [creator.canonical_name, creator.type, creator.notes, creator.socials]);
+    }), [creator.canonical_name, creator.type, creator.notes, creator.aliases, creator.socials]);
 
     return (
         <>

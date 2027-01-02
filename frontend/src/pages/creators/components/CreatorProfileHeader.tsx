@@ -23,6 +23,16 @@ export function CreatorProfileHeader({ creator, onEdit, onDelete }: CreatorProfi
                     <CreatorAvatar imageId={creator.stats?.preview_image_id} size={100} />
                     <Stack gap={4}>
                         <Title order={1}>{creator.canonical_name}</Title>
+                        {creator.aliases && creator.aliases.length > 0 && (
+                            <Group gap={6} wrap="wrap">
+                                <Text size="xs" c="dimmed" fw={500}>aka</Text>
+                                {creator.aliases.map((alias) => (
+                                    <Badge key={alias} size="sm" variant="outline" color="gray" radius="sm" tt="none">
+                                        {alias}
+                                    </Badge>
+                                ))}
+                            </Group>
+                        )}
                         <Group gap="xs" align="center">
                             <Badge size="lg" variant="light" color="blue">{creator.type || 'Creator'}</Badge>
                         </Group>

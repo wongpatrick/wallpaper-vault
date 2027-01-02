@@ -37,7 +37,7 @@ from app.core.log_utils import safe_log_val
 from app.core.parsing import DASH_SPLIT_PATTERN, FALLBACK_DASH_SPLIT_PATTERN
 from app.core.utils import sanitize_filename
 from app.core.vault_utils import resolve_all_vault_roots, resolve_vault_root
-from app.crud.creator import create_creator, get_creator_by_name
+from app.crud.creator import create_creator, get_creator_by_name_or_alias
 from app.crud.set import get_set_by_title_and_creators
 from app.crud.settings import get_setting, update_setting
 from app.db.session import SessionLocal
@@ -816,7 +816,7 @@ class FolderWatcherService:
             raw_names = re.split(r"\s*[\&＆,/+]\s*", creator_name)
             names = [n.strip() for n in raw_names if n.strip()]
             for name in names:
-                c = await get_creator_by_name(db, name)
+                c = await get_creator_by_name_or_alias(db, name)
                 if not c:
                     c = await create_creator(db, CreatorCreate(canonical_name=name))
                 db_creators.append(c)

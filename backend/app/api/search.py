@@ -4,12 +4,12 @@ API endpoints for global fuzzy search across Sets, Creators, Characters, Franchi
 from typing import List
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, case
+from sqlalchemy import select, func, case, or_
 from sqlalchemy.orm import selectinload
 
 from app.db.session import get_db
 from app.models.set import Set
-from app.models.creator import Creator
+from app.models.creator import Creator, CreatorAlias
 from app.models.character import Character
 from app.models.franchise import Franchise
 from app.models.tag import Tag
@@ -47,15 +47,24 @@ async def _search_sets(db: AsyncSession, q: str) -> List[SearchResultItem]:
 
 
 async def _search_creators(db: AsyncSession, q: str) -> List[SearchResultItem]:
+    q_lower = q.lower()
     creator_stmt = (
         select(Creator, func.count(set_creators.c.set_id).label("set_count"))
+        .options(selectinload(Creator.alias_records))
         .outerjoin(set_creators, Creator.id == set_creators.c.creator_id)
-        .where(Creator.canonical_name.icontains(q))
+        .where(
+            or_(
+                Creator.canonical_name.icontains(q),
+                Creator.alias_records.any(CreatorAlias.alias.icontains(q)),
+            )
+        )
         .group_by(Creator.id)
         .order_by(
             case(
-                (func.lower(Creator.canonical_name).like(func.lower(q) + "%"), 0),
-                else_=1
+                (func.lower(Creator.canonical_name).like(q_lower + "%"), 0),
+                (Creator.alias_records.any(func.lower(CreatorAlias.alias).like(q_lower + "%")), 1),
+                (func.lower(Creator.canonical_name).icontains(q_lower), 2),
+                else_=3
             ),
             func.count(set_creators.c.set_id).desc(),
             func.lower(Creator.canonical_name).asc()
@@ -67,7 +76,12 @@ async def _search_creators(db: AsyncSession, q: str) -> List[SearchResultItem]:
     for row in creator_result.all():
         c = row.Creator
         count = row.set_count
-        detail_str = f"{count} set" if count == 1 else f"{count} sets"
+        set_label = f"{count} set" if count == 1 else f"{count} sets"
+        if q_lower not in c.canonical_name.lower():
+            matched_alias = next((a.alias for a in c.alias_records if q_lower in a.alias.lower()), None)
+            detail_str = f"aka {matched_alias} · {set_label}" if matched_alias else set_label
+        else:
+            detail_str = set_label
         results.append(SearchResultItem(
             id=c.id,
             name=c.canonical_name,

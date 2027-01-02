@@ -100,10 +100,9 @@ async def _scan_library_path_impl(db: AsyncSession, library_path_id: int, task_i
                 # Parse folder name
                 creator_name, set_title = parse_set_folder_name(dir_path.name)
 
-                # Get or create creator
-                creator_stmt = select(Creator).where(Creator.canonical_name == creator_name)
-                c_res = await db.execute(creator_stmt)
-                creator = c_res.scalars().first()
+                # Get or create creator (resolving aliases case-insensitively)
+                from app.crud.creator import get_creator_by_name_or_alias
+                creator = await get_creator_by_name_or_alias(db, creator_name)
                 if not creator and creator_name != "Unknown":
                     creator = Creator(canonical_name=creator_name)
                     db.add(creator)

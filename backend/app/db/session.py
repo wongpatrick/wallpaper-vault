@@ -140,6 +140,45 @@ def run_startup_migrations(connection):
     """))
     connection.execute(text("CREATE INDEX IF NOT EXISTS ix_library_paths_path ON library_paths(path)"))
 
+    # Ensure creator_aliases table exists with case-insensitive uniqueness
+    connection.execute(text("""
+        CREATE TABLE IF NOT EXISTS creator_aliases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            creator_id INTEGER NOT NULL REFERENCES creators(id) ON DELETE CASCADE,
+            alias VARCHAR NOT NULL
+        )
+    """))
+    connection.execute(text("CREATE INDEX IF NOT EXISTS ix_creator_aliases_creator_id ON creator_aliases(creator_id)"))
+
+    # Clean up legacy creator_aliases rows before enforcing case-insensitive uniqueness
+    # (only if the creators table already exists; fresh DBs won't have it before create_all).
+    res_creators = connection.execute(text("PRAGMA table_info(creators)")).fetchall()
+    if res_creators:
+        # 1. Remove orphan rows whose creator no longer exists.
+        connection.execute(text("""
+            DELETE FROM creator_aliases
+            WHERE creator_id NOT IN (SELECT id FROM creators)
+        """))
+        # 2. Remove redundant aliases matching the creator's own canonical_name.
+        connection.execute(text("""
+            DELETE FROM creator_aliases
+            WHERE EXISTS (
+                SELECT 1 FROM creators c
+                WHERE c.id = creator_aliases.creator_id
+                  AND lower(trim(c.canonical_name)) = lower(trim(creator_aliases.alias))
+            )
+        """))
+        # 3. Deduplicate any remaining case-insensitive alias collisions, keeping the lowest id.
+        connection.execute(text("""
+            DELETE FROM creator_aliases
+            WHERE id NOT IN (
+                SELECT MIN(id)
+                FROM creator_aliases
+                GROUP BY lower(alias)
+            )
+        """))
+    connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_creator_alias_lower ON creator_aliases(lower(alias))"))
+
     # Ensure library_path_id column exists on sets table if sets table exists
     res_sets = connection.execute(text("PRAGMA table_info(sets)")).fetchall()
     if res_sets:
