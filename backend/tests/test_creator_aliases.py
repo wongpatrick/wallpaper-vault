@@ -149,3 +149,37 @@ async def test_merge_creators_preserves_source_name_and_aliases(client: AsyncCli
     # Source creator is removed
     get_source = await client.get(f"/api/creators/{source['id']}")
     assert get_source.status_code == 404
+
+
+def test_startup_migration_cleans_legacy_creator_aliases():
+    from sqlalchemy import create_engine, text
+    from app.db.session import run_startup_migrations
+
+    engine = create_engine("sqlite:///:memory:")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE creators (id INTEGER PRIMARY KEY, canonical_name TEXT UNIQUE NOT NULL)"))
+        conn.execute(text("INSERT INTO creators (id, canonical_name) VALUES (1, 'AquaCos'), (2, 'Other')"))
+        conn.execute(text("""
+            CREATE TABLE creator_aliases (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                creator_id INTEGER NOT NULL,
+                alias TEXT NOT NULL,
+                alias_type TEXT,
+                is_primary INTEGER NOT NULL DEFAULT 0
+            )
+        """))
+        # Orphan row colliding with creator 1's alias
+        conn.execute(text("INSERT INTO creator_aliases (creator_id, alias) VALUES (999, 'Aqua')"))
+        # Self-matching redundant alias
+        conn.execute(text("INSERT INTO creator_aliases (creator_id, alias) VALUES (1, 'aquacos')"))
+        # Valid alias for creator 1
+        conn.execute(text("INSERT INTO creator_aliases (creator_id, alias) VALUES (1, 'Aqua')"))
+        # Case-insensitive duplicate across creators (lowest id wins)
+        conn.execute(text("INSERT INTO creator_aliases (creator_id, alias) VALUES (2, 'Shared')"))
+        conn.execute(text("INSERT INTO creator_aliases (creator_id, alias) VALUES (1, 'shared')"))
+
+        run_startup_migrations(conn)
+
+        rows = conn.execute(text("SELECT creator_id, alias FROM creator_aliases ORDER BY creator_id, alias")).fetchall()
+        assert rows == [(1, "Aqua"), (2, "Shared")]
+    engine.dispose()
