@@ -22,6 +22,8 @@ export interface GalleryFilterBarProps {
     onFranchiseChange: (val: string | null) => void;
     ratingFilter: string;
     onRatingChange: (val: string) => void;
+    rotationStatusFilter: string;
+    onRotationStatusChange: (val: string) => void;
     orientationFilter: string;
     onOrientationChange: (val: string) => void;
     customRatio: string;
@@ -39,6 +41,8 @@ export const GalleryFilterBar: React.FC<GalleryFilterBarProps> = ({
     onFranchiseChange,
     ratingFilter,
     onRatingChange,
+    rotationStatusFilter,
+    onRotationStatusChange,
     orientationFilter,
     onOrientationChange,
     customRatio,
@@ -115,6 +119,21 @@ export const GalleryFilterBar: React.FC<GalleryFilterBarProps> = ({
                         { label: 'Safe', value: 'safe' },
                         { label: 'Questionable', value: 'questionable' },
                         { label: 'Explicit', value: 'explicit' },
+                    ]}
+                />
+            </Stack>
+            <Stack gap={4}>
+                <Text size="xs" fw={700} c="dimmed" ml={4}>Rotation Status</Text>
+                <SegmentedControl
+                    value={rotationStatusFilter}
+                    onChange={onRotationStatusChange}
+                    radius="md"
+                    size="sm"
+                    style={{ height: 36 }}
+                    data={[
+                        { label: 'All', value: 'all' },
+                        { label: 'Never Shown', value: 'never_shown' },
+                        { label: 'Shown', value: 'shown' },
                     ]}
                 />
             </Stack>

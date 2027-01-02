@@ -3,7 +3,7 @@ CRUD operations for image records, including duplicate detection and resolution.
 """
 from typing import Optional, List
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, or_
+from sqlalchemy import select, func, or_, exists
 from sqlalchemy.orm import selectinload
 from app.models.image import Image
 from app.models.set import Set
@@ -57,6 +57,20 @@ def _apply_orientation_filter(
             )
 
     return query
+
+
+def apply_rotation_status_filter(query, rotation_status: Optional[str] = None):
+    """Filters an Image query by whether it has ever appeared in rotation_history."""
+    if not rotation_status:
+        return query
+    norm = rotation_status.strip().lower()
+    if norm not in ("shown", "never_shown"):
+        return query
+    from app.models.rotation_history import RotationHistory
+    seen_exists = exists().where(RotationHistory.image_id == Image.id)
+    if norm == "shown":
+        return query.filter(seen_exists)
+    return query.filter(~seen_exists)
 
 async def _build_random_image_query(
     db: AsyncSession,
@@ -501,6 +515,7 @@ async def get_images(
     franchise: Optional[list[str]] = None,
     orientation: Optional[str] = None,
     aspect_ratio: Optional[str] = None,
+    rotation_status: Optional[str] = None,
     sort_by: Optional[str] = "created_at",
     sort_dir: Optional[str] = "desc"
 ) -> tuple[List[Image], int]:
@@ -516,6 +531,7 @@ async def get_images(
         color: Optional color to filter by (e.g. 'red', 'blue', 'white').
         orientation: Optional orientation filter ('landscape', 'portrait', 'square', 'custom').
         aspect_ratio: Optional custom aspect ratio string (e.g. '16:9', '21:9', '1.78').
+        rotation_status: Optional rotation history filter ('all', 'never_shown', 'shown').
         sort_by: Field to sort by.
         sort_dir: Direction to sort ('asc' or 'desc').
 
@@ -528,6 +544,7 @@ async def get_images(
         query = query.filter(Image.rating == rating)
 
     query = _apply_orientation_filter(query, orientation=orientation, aspect_ratio=aspect_ratio)
+    query = apply_rotation_status_filter(query, rotation_status=rotation_status)
 
     if tag or search or character or franchise:
         from app.models.tag import Tag

@@ -4,6 +4,7 @@ and real-time SSE streaming.
 """
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from typing import Any, AsyncGenerator, Dict, List, Optional
@@ -11,6 +12,7 @@ from typing import Any, AsyncGenerator, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response, StreamingResponse
 import httpx
+from sqlalchemy import exists, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -35,7 +37,13 @@ from app.models.rotation_history import RotationHistory
 from app.models.set import Set
 from app.models.settings import Setting
 from app.schemas.image import ImageDetail, ImageUpdate, ImageWithContext
-from app.schemas.rotation_history import SetWallpaperRequest, SetWallpaperResponse
+from app.schemas.rotation_history import (
+    RotationAnalyticsResponse,
+    RotationDailyCount,
+    RotationTopImage,
+    SetWallpaperRequest,
+    SetWallpaperResponse,
+)
 from app.services.multi_vault_rotation_service import (
     fetch_remote_image_context,
     get_local_vault_identity,
@@ -44,6 +52,7 @@ from app.services.multi_vault_rotation_service import (
 logger = structlog.get_logger(__name__)
 router = APIRouter()
 MAX_HISTORY_DISPLAY_COUNT = 5
+MAX_ANALYTICS_TOP_IMAGES = 10
 REMOTE_HYDRATE_TIMEOUT_S = 2.5
 
 
@@ -272,6 +281,119 @@ async def read_wallpaper_history(
             history_items.append(_dict_to_image_detail(hydrated))
 
     return history_items
+
+
+@router.get("/analytics", response_model=RotationAnalyticsResponse)
+async def read_rotation_analytics(
+    days: int = Query(
+        30,
+        ge=0,
+        le=3650,
+        description="Trailing number of days to analyze (0 for all time).",
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> RotationAnalyticsResponse:
+    """Return rotation history analytics including library coverage, top shown images, and daily counts."""
+    now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+    cutoff: Optional[datetime] = now_utc - timedelta(days=days) if days > 0 else None
+
+    # All-time library coverage counts (consistent with GET /api/images/?rotation_status=never_shown)
+    total_lib_res = await db.execute(select(func.count(Image.id)))
+    total_library_images = int(total_lib_res.scalar() or 0)
+
+    seen_exists = exists().where(RotationHistory.image_id == Image.id)
+    never_shown_res = await db.execute(
+        select(func.count(Image.id)).where(~seen_exists)
+    )
+    never_shown_count = int(never_shown_res.scalar() or 0)
+    shown_all_time = max(0, total_library_images - never_shown_count)
+    library_coverage_pct = (
+        round((shown_all_time / total_library_images) * 100.0, 1)
+        if total_library_images > 0
+        else 0.0
+    )
+
+    # Window filter on local image rotations
+    base_filter = [RotationHistory.image_id.is_not(None)]
+    if cutoff is not None:
+        base_filter.append(RotationHistory.timestamp >= cutoff)
+
+    # Window totals
+    totals_res = await db.execute(
+        select(
+            func.count(RotationHistory.id),
+            func.count(func.distinct(RotationHistory.image_id)),
+        ).where(*base_filter)
+    )
+    totals_row = totals_res.one()
+    total_rotations = int(totals_row[0] or 0)
+    unique_images_shown = int(totals_row[1] or 0)
+
+    # Top shown images in window
+    top_res = await db.execute(
+        select(
+            RotationHistory.image_id,
+            func.count(RotationHistory.id).label("play_count"),
+            func.max(RotationHistory.timestamp).label("last_shown"),
+        )
+        .where(*base_filter)
+        .group_by(RotationHistory.image_id)
+        .order_by(
+            func.count(RotationHistory.id).desc(),
+            func.max(RotationHistory.timestamp).desc(),
+        )
+        .limit(MAX_ANALYTICS_TOP_IMAGES)
+    )
+    top_rows = top_res.all()
+    top_image_ids = [int(r.image_id) for r in top_rows if r.image_id is not None]
+    top_images_map = await _batch_get_images_map(db, top_image_ids)
+
+    top_images: List[RotationTopImage] = []
+    for row in top_rows:
+        img = top_images_map.get(row.image_id)
+        if img is not None:
+            top_images.append(
+                RotationTopImage(
+                    image=map_image_to_schema(img),
+                    play_count=int(row.play_count),
+                    last_shown=row.last_shown,
+                )
+            )
+
+    # Daily counts in window
+    day_col = func.date(RotationHistory.timestamp)
+    daily_res = await db.execute(
+        select(day_col.label("day"), func.count(RotationHistory.id).label("count"))
+        .where(*base_filter)
+        .group_by(day_col)
+        .order_by(day_col.asc())
+    )
+    counts_by_day = {str(r.day): int(r.count) for r in daily_res.all() if r.day is not None}
+
+    daily_counts: List[RotationDailyCount] = []
+    if days > 0:
+        start_date = (now_utc - timedelta(days=days - 1)).date()
+        for offset in range(days):
+            day_str = (start_date + timedelta(days=offset)).isoformat()
+            daily_counts.append(
+                RotationDailyCount(date=day_str, count=counts_by_day.get(day_str, 0))
+            )
+    else:
+        for day_str in sorted(counts_by_day.keys()):
+            daily_counts.append(
+                RotationDailyCount(date=day_str, count=counts_by_day[day_str])
+            )
+
+    return RotationAnalyticsResponse(
+        days=days,
+        total_rotations=total_rotations,
+        unique_images_shown=unique_images_shown,
+        total_library_images=total_library_images,
+        never_shown_count=never_shown_count,
+        library_coverage_pct=library_coverage_pct,
+        top_images=top_images,
+        daily_counts=daily_counts,
+    )
 
 
 @router.get("/current-monitors", response_model=dict[str, ImageWithContext])

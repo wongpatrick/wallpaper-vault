@@ -19,6 +19,7 @@ export function useGalleryFilterState(onFilterReset: () => void) {
 
     // URL State (Source of Truth for API)
     const ratingFilter = searchParams.get('rating') || 'all';
+    const rotationStatusFilter = searchParams.get('rotation_status') || 'all';
     const orientationFilter = searchParams.get('orientation') || 'all';
     const customRatio = searchParams.get('ratio') || '';
     const tagFilter = searchParams.get('tag') || undefined;
@@ -60,6 +61,7 @@ export function useGalleryFilterState(onFilterReset: () => void) {
     // Filter Handlers
     const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => setLocalSearch(e.currentTarget.value);
     const handleRatingChange = (val: string) => updateFilterParam('rating', val === 'all' ? null : val);
+    const handleRotationStatusChange = (val: string) => updateFilterParam('rotation_status', val === 'all' ? null : val);
 
     const ratioDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => {
@@ -118,6 +120,7 @@ export function useGalleryFilterState(onFilterReset: () => void) {
         localSearch,
         activeTab,
         ratingFilter,
+        rotationStatusFilter,
         orientationFilter,
         customRatio,
         localCustomRatio,
@@ -131,6 +134,7 @@ export function useGalleryFilterState(onFilterReset: () => void) {
         handleTabChange,
         handleSearchChange,
         handleRatingChange,
+        handleRotationStatusChange,
         handleOrientationChange,
         handleCustomRatioChange,
         handleColorChange,

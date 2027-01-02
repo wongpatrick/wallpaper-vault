@@ -64,6 +64,7 @@ function PlaylistModalForm({ playlist, onClose, onSuccess }: PlaylistModalFormPr
             ? 'non-favorites'
             : 'ignore'
     );
+    const [rotationStatus, setRotationStatus] = useState<string>(rules?.rotation_status || 'all');
     const [minWidth, setMinWidth] = useState<string>(rules?.min_width ? String(rules.min_width) : '');
     const [minHeight, setMinHeight] = useState<string>(rules?.min_height ? String(rules.min_height) : '');
     const [creatorId, setCreatorId] = useState<string | null>(rules?.creator_id ? String(rules.creator_id) : null);
@@ -88,6 +89,7 @@ function PlaylistModalForm({ playlist, onClose, onSuccess }: PlaylistModalFormPr
             min_width: minWidth ? parseInt(minWidth, RADIX_DECIMAL) : undefined,
             min_height: minHeight ? parseInt(minHeight, RADIX_DECIMAL) : undefined,
             creator_id: creatorId ? parseInt(creatorId, RADIX_DECIMAL) : undefined,
+            rotation_status: rotationStatus === 'all' ? undefined : (rotationStatus as SmartPlaylistRules['rotation_status']),
             sort_by: sortBy as SmartPlaylistRules['sort_by'],
             sort_dir: sortDir as SmartPlaylistRules['sort_dir']
         } : null;
@@ -220,6 +222,16 @@ function PlaylistModalForm({ playlist, onClose, onSuccess }: PlaylistModalFormPr
                             { label: 'Ignore favorite status', value: 'ignore' },
                             { label: 'Favorites only', value: 'favorites' },
                             { label: 'Non-favorites only', value: 'non-favorites' }
+                        ]}
+                    />
+                    <Select
+                        label="Rotation Status"
+                        value={rotationStatus}
+                        onChange={(val) => setRotationStatus(val || 'all')}
+                        data={[
+                            { label: 'All wallpapers', value: 'all' },
+                            { label: 'Never shown in rotation', value: 'never_shown' },
+                            { label: 'Shown in rotation', value: 'shown' }
                         ]}
                     />
                     <Group grow>
