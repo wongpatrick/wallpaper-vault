@@ -4,7 +4,7 @@
  * Description: Modal dialog for updating creator profile details with dirty-state confirmation.
  */
 import { useState, useMemo } from 'react';
-import { Modal, Stack, TextInput, Select, Textarea, Button, Text } from '@mantine/core';
+import { Modal, Stack, TextInput, Select, Textarea, Button, Text, TagsInput } from '@mantine/core';
 import { modals } from '@mantine/modals';
 import { CREATOR_TYPES } from '../../types/enums';
 import { CreatorSocialsForm } from './CreatorSocialsForm';
@@ -14,6 +14,7 @@ export interface CreatorEditFormData {
     canonical_name: string;
     type: string;
     notes: string;
+    aliases: string[];
     socials: SocialLink[];
 }
 
@@ -40,6 +41,7 @@ export function CreatorEditModal({
         initialData.canonical_name !== prevInitialData.canonical_name ||
         initialData.type !== prevInitialData.type ||
         initialData.notes !== prevInitialData.notes ||
+        JSON.stringify(initialData.aliases) !== JSON.stringify(prevInitialData.aliases) ||
         JSON.stringify(initialData.socials) !== JSON.stringify(prevInitialData.socials)
     );
 
@@ -60,6 +62,7 @@ export function CreatorEditModal({
             form.canonical_name !== initialData.canonical_name ||
             form.type !== initialData.type ||
             form.notes !== initialData.notes ||
+            JSON.stringify(form.aliases) !== JSON.stringify(initialData.aliases) ||
             JSON.stringify(form.socials) !== JSON.stringify(initialData.socials)
         );
     }, [form, initialData]);
@@ -104,6 +107,26 @@ export function CreatorEditModal({
                         label="Artist Name" 
                         value={form.canonical_name} 
                         onChange={(e) => setForm({ ...form, canonical_name: e.currentTarget.value })}
+                    />
+                    <TagsInput
+                        label="Aliases"
+                        description="Press Enter to add alternate pen names, handles, or localized names."
+                        placeholder="Add alias..."
+                        value={form.aliases}
+                        onChange={(values) => {
+                            const seen = new Set<string>();
+                            const normalized: string[] = [];
+                            for (const raw of values) {
+                                const cleaned = raw.trim();
+                                const key = cleaned.toLowerCase();
+                                if (cleaned && !seen.has(key)) {
+                                    seen.add(key);
+                                    normalized.push(cleaned);
+                                }
+                            }
+                            setForm({ ...form, aliases: normalized });
+                        }}
+                        clearable
                     />
                     <Select 
                         label="Creator Type"

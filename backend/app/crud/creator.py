@@ -5,11 +5,99 @@ from typing import Optional
 from collections import Counter
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_
 
-from app.models.creator import Creator
+from app.models.creator import Creator, CreatorAlias
 from app.models.set import Set
 from app.schemas.creator import CreatorCreate, CreatorUpdate, CreatorStats
+
+
+class CreatorAliasConflictError(Exception):
+    """Raised when an alias collides with another creator's alias or canonical name."""
+
+    def __init__(self, alias: str, conflicting_id: int, message: str):
+        super().__init__(message)
+        self.alias = alias
+        self.conflicting_id = conflicting_id
+        self.message = message
+
+
+def _normalize_aliases(aliases: list[str], canonical_name: Optional[str] = None) -> list[str]:
+    """Strip, deduplicate case-insensitively, and exclude the creator's canonical name."""
+    seen: set[str] = set()
+    if canonical_name:
+        seen.add(canonical_name.strip().lower())
+    normalized: list[str] = []
+    for raw in aliases:
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        key = cleaned.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        normalized.append(cleaned)
+    return normalized
+
+
+async def _validate_alias_conflicts(
+    db: AsyncSession,
+    aliases: list[str],
+    exclude_creator_id: Optional[int] = None,
+) -> None:
+    """Validate that none of the aliases conflict case-insensitively with other creators."""
+    if not aliases:
+        return
+    lower_aliases = [a.lower() for a in aliases]
+
+    # Check against other creators' aliases
+    alias_stmt = select(CreatorAlias).where(func.lower(CreatorAlias.alias).in_(lower_aliases))
+    if exclude_creator_id is not None:
+        alias_stmt = alias_stmt.where(CreatorAlias.creator_id != exclude_creator_id)
+    existing_alias = (await db.execute(alias_stmt)).scalars().first()
+    if existing_alias:
+        raise CreatorAliasConflictError(
+            alias=existing_alias.alias,
+            conflicting_id=existing_alias.creator_id,
+            message=f"The alias '{existing_alias.alias}' is already assigned to another creator.",
+        )
+
+    # Check against other creators' canonical names
+    name_stmt = select(Creator).where(func.lower(Creator.canonical_name).in_(lower_aliases))
+    if exclude_creator_id is not None:
+        name_stmt = name_stmt.where(Creator.id != exclude_creator_id)
+    existing_creator = (await db.execute(name_stmt)).scalars().first()
+    if existing_creator:
+        raise CreatorAliasConflictError(
+            alias=existing_creator.canonical_name,
+            conflicting_id=existing_creator.id,
+            message=f"The alias '{existing_creator.canonical_name}' matches another creator's name.",
+        )
+
+
+async def _sync_creator_aliases(
+    db: AsyncSession,
+    creator_obj: Creator,
+    desired_aliases: list[str],
+) -> None:
+    """Synchronize a creator's alias_records with the normalized desired_aliases list."""
+    desired_by_lower = {a.lower(): a for a in desired_aliases}
+    existing_by_lower = {rec.alias.lower(): rec for rec in creator_obj.alias_records}
+
+    # Remove deleted aliases first and flush so case-only updates don't hit the unique index
+    to_remove = [rec for key, rec in existing_by_lower.items() if key not in desired_by_lower]
+    if to_remove:
+        for rec in to_remove:
+            creator_obj.alias_records.remove(rec)
+        await db.flush()
+
+    # Update casing for retained aliases and add new ones
+    for key, value in desired_by_lower.items():
+        if key in existing_by_lower:
+            if existing_by_lower[key].alias != value:
+                existing_by_lower[key].alias = value
+        else:
+            creator_obj.alias_records.append(CreatorAlias(alias=value))
 
 async def _attach_stats(creator_obj: Creator) -> Creator:
     """Helper to calculate and attach statistics to a Creator object.
@@ -81,6 +169,7 @@ async def get_creator(db: AsyncSession, creator_id: int) -> Optional[Creator]:
     result = await db.execute(
         select(Creator)
         .options(
+            selectinload(Creator.alias_records),
             selectinload(Creator.sets).selectinload(Set.images),
             selectinload(Creator.sets).selectinload(Set.creators),
             selectinload(Creator.sets).selectinload(Set.tags),
@@ -108,6 +197,25 @@ async def get_creator_by_name(db: AsyncSession, name: str) -> Optional[Creator]:
     )
     return result.scalar_one_or_none()
 
+
+async def get_creator_by_name_or_alias(db: AsyncSession, name: str) -> Optional[Creator]:
+    """Retrieves a creator matching name case-insensitively by canonical name or alias."""
+    normalized = name.strip().lower()
+    if not normalized:
+        return None
+    result = await db.execute(
+        select(Creator).filter(func.lower(Creator.canonical_name) == normalized)
+    )
+    creator = result.scalar_one_or_none()
+    if creator:
+        return creator
+    alias_result = await db.execute(
+        select(Creator)
+        .join(CreatorAlias, Creator.id == CreatorAlias.creator_id)
+        .filter(func.lower(CreatorAlias.alias) == normalized)
+    )
+    return alias_result.scalar_one_or_none()
+
 async def get_creators(db: AsyncSession, skip: int = 0, limit: int = 100, search: Optional[str] = None, creator_type: Optional[str] = None, sort_by: Optional[str] = "name", sort_dir: Optional[str] = "asc") -> tuple[list[Creator], int]:
     """Retrieves a paginated list of creators, with optional filtering.
 
@@ -130,7 +238,12 @@ async def get_creators(db: AsyncSession, skip: int = 0, limit: int = 100, search
     if creator_type:
         query = query.filter(Creator.type == creator_type)
     if search:
-        query = query.filter(Creator.canonical_name.icontains(search))
+        query = query.filter(
+            or_(
+                Creator.canonical_name.icontains(search),
+                Creator.alias_records.any(CreatorAlias.alias.icontains(search)),
+            )
+        )
     
     # Total count for filtered results
     count_query = select(func.count()).select_from(query.subquery())
@@ -156,7 +269,12 @@ async def get_creators(db: AsyncSession, skip: int = 0, limit: int = 100, search
         order_expr = order_col.asc()
 
     # Final paginated query without eager loading sets/images
-    query = query.order_by(order_expr, Creator.id.desc()).offset(skip).limit(limit)
+    query = (
+        query.options(selectinload(Creator.alias_records))
+        .order_by(order_expr, Creator.id.desc())
+        .offset(skip)
+        .limit(limit)
+    )
     
     result = await db.execute(query)
     creators = list(result.scalars().all())
@@ -248,10 +366,16 @@ async def create_creator(db: AsyncSession, creator: CreatorCreate) -> Creator:
     Returns:
         The newly created Creator object.
     """
-    db_creator = Creator(**creator.model_dump(mode="json"))
+    data = creator.model_dump(mode="json")
+    raw_aliases = data.pop("aliases", [])
+    normalized_aliases = _normalize_aliases(raw_aliases, data.get("canonical_name"))
+    await _validate_alias_conflicts(db, normalized_aliases)
+
+    db_creator = Creator(**data)
+    db_creator.alias_records = [CreatorAlias(alias=a) for a in normalized_aliases]
     db.add(db_creator)
     await db.flush()
-    await db.refresh(db_creator)
+    await db.refresh(db_creator, attribute_names=["alias_records"])
     return db_creator
 
 async def update_creator(db: AsyncSession, creator_id: int, creator_in: CreatorUpdate) -> Optional[Creator]:
@@ -272,6 +396,21 @@ async def update_creator(db: AsyncSession, creator_id: int, creator_in: CreatorU
         return None
     
     update_data = creator_in.model_dump(exclude_unset=True, mode="json")
+    has_aliases = "aliases" in update_data
+    raw_aliases = update_data.pop("aliases", None)
+    effective_name = update_data.get("canonical_name", db_creator.canonical_name)
+
+    if has_aliases and raw_aliases is not None:
+        normalized_aliases = _normalize_aliases(raw_aliases, effective_name)
+        await _validate_alias_conflicts(db, normalized_aliases, exclude_creator_id=creator_id)
+        await _sync_creator_aliases(db, db_creator, normalized_aliases)
+    elif "canonical_name" in update_data:
+        # Ensure canonical_name isn't duplicated in existing aliases after rename
+        existing_aliases = [rec.alias for rec in db_creator.alias_records]
+        normalized_aliases = _normalize_aliases(existing_aliases, effective_name)
+        if len(normalized_aliases) != len(existing_aliases):
+            await _sync_creator_aliases(db, db_creator, normalized_aliases)
+
     for field in update_data:
         setattr(db_creator, field, update_data[field])
         
@@ -323,12 +462,18 @@ async def merge_creators(db: AsyncSession, source_ids: list[int], target_id: int
 
     from app.services.set_service import rename_set_folder_if_needed
     
+    collected_aliases: list[str] = [rec.alias for rec in target.alias_records]
+
     for sid in source_ids:
         # Load source with its sets
         source = await get_creator(db, sid)
         if not source:
             continue
-            
+
+        # Collect source canonical name and aliases to preserve on target
+        collected_aliases.append(source.canonical_name)
+        collected_aliases.extend(rec.alias for rec in source.alias_records)
+
         # Re-associate all sets from source to target
         for s in list(source.sets):
             if target not in s.creators:
@@ -337,10 +482,13 @@ async def merge_creators(db: AsyncSession, source_ids: list[int], target_id: int
                 s.creators.remove(source)
             await rename_set_folder_if_needed(db, s, raise_errors=True)
                 
-        # Delete the source creator (SQLAlchemy handles many-to-many cleanup)
+        # Delete the source creator (SQLAlchemy handles many-to-many & alias cascade cleanup)
         await db.delete(source)
-    
+
+    # Flush deletions before inserting preserved aliases onto target (avoids unique index collision)
     await db.flush()
-    await db.refresh(target)
-    
-    return target
+    preserved_aliases = _normalize_aliases(collected_aliases, target.canonical_name)
+    await _sync_creator_aliases(db, target, preserved_aliases)
+
+    await db.flush()
+    return await get_creator(db, target_id)

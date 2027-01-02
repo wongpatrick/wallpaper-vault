@@ -27,6 +27,16 @@ async def create_creator(
         res = await crud_creator.create_creator(db=db, creator=creator)
         await db.commit()
         return res
+    except crud_creator.CreatorAliasConflictError as e:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "message": e.message,
+                "conflicting_id": e.conflicting_id,
+                "conflicting_alias": e.alias,
+            },
+        )
     except IntegrityError as e:
         await db.rollback()
         error_msg = str(e.orig)
@@ -83,6 +93,16 @@ async def update_creator(
             raise HTTPException(status_code=404, detail="Creator not found")
         await db.commit()
         return db_creator
+    except crud_creator.CreatorAliasConflictError as e:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "message": e.message,
+                "conflicting_id": e.conflicting_id,
+                "conflicting_alias": e.alias,
+            },
+        )
     except IntegrityError as e:
         await db.rollback()
         error_msg = str(e.orig)

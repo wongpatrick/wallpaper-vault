@@ -14,12 +14,14 @@ class CreatorBase(BaseModel):
     type: Optional[str] = Field(None, description="Type of creator (e.g., 'photographer', 'illustrator', 'cosplayer').")
     notes: Optional[str] = Field(None, description="User-provided notes or biography for the creator.")
     socials: Optional[list[CreatorSocial]] = Field(None, description="List of creator's social profiles.")
+    aliases: list[str] = Field(default_factory=list, description="Alternate names, pen names, or handles for the creator.")
 
 class CreatorCreate(CreatorBase):
     pass
 
 class CreatorUpdate(CreatorBase):
     canonical_name: Optional[str] = Field(None, description="The primary, normalized name of the artist/creator.")
+    aliases: Optional[list[str]] = Field(None, description="Alternate names, pen names, or handles for the creator.")
 
 class CreatorMerge(BaseModel):
     source_ids: list[int] = Field(..., description="List of duplicate creator IDs that will be merged into the target and then deleted.")
